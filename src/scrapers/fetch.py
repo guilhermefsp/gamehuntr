@@ -34,7 +34,7 @@ RATE_LIMIT_BACKOFF_S = 15
 
 # Politeness: min seconds between request starts per host, shared by all concurrent
 # callers (bulk export runs several games at once).
-MIN_INTERVAL_S = {"ludopedia.com.br": 1.0}
+MIN_INTERVAL_S = {"ludopedia.com.br": 1.0, "amazon.com.br": 1.0}
 _host_locks: dict[str, asyncio.Lock] = {}
 _host_last: dict[str, float] = {}
 

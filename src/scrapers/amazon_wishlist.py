@@ -1,3 +1,4 @@
+import html
 import logging
 import re
 import time
@@ -82,6 +83,28 @@ def _parse_items(page) -> list[dict]:
     return items
 
 
+_AMAZON_BASE = "https://www.amazon.com.br"
+MAX_PAGES = 50  # 10 items/page; safety cap against a pagination loop
+
+_SHOW_MORE_RE = re.compile(r'name="showMoreUrl"[^>]*value="([^"]*)"')
+_LAST_KEY_RE = re.compile(r'name="lastEvaluatedKey"[^>]*value="([^"]+)"')
+
+
+def _next_page_url(page_html: str) -> str | None:
+    """Amazon server-renders 10 items, then the page's infinite scroll requests
+    showMoreUrl (/hz/wishlist/slv/items?paginationToken=...). The last page still
+    has a showMoreUrl but with an empty token and no lastEvaluatedKey value."""
+    if not _LAST_KEY_RE.search(page_html):
+        return None
+    m = _SHOW_MORE_RE.search(page_html)
+    if not m:
+        return None
+    url = html.unescape(m.group(1))
+    if "paginationToken=&" in url or url.endswith("paginationToken="):
+        return None
+    return _AMAZON_BASE + url if url.startswith("/") else url
+
+
 def _has_any_price(items: list[dict]) -> bool:
     return any(i["price_brl"] is not None for i in items)
 
@@ -114,10 +137,30 @@ async def scrape_wishlist(url: str) -> list[dict]:
 
     if not items or not _has_any_price(items):
         logger.info("Tier-1 wishlist scrape got no usable price data, retrying with stealth browser")
-        result = await fetch_module.fetch(url, headers=_HEADERS, force_stealth=True)
-        stealth_items = _parse_items(result.page) if result else []
+        stealth = await fetch_module.fetch(url, headers=_HEADERS, force_stealth=True)
+        stealth_items = _parse_items(stealth.page) if stealth else []
         if stealth_items:
-            items = stealth_items
+            items, result = stealth_items, stealth
+
+    # Follow the infinite-scroll pagination (first page only has 10 items).
+    by_asin = {i["asin"]: i for i in items}
+    next_url = _next_page_url(result.page.html_content) if result and items else None
+    pages = 1
+    while next_url and pages < MAX_PAGES:
+        page_result = await fetch_module.fetch(next_url, headers=_HEADERS)
+        page_items = _parse_items(page_result.page) if page_result else []
+        if not page_items:
+            logger.warning("Wishlist page %d returned no items; stopping pagination", pages + 1)
+            break
+        for i in page_items:
+            by_asin.setdefault(i["asin"], i)
+        pages += 1
+        next_url = _next_page_url(page_result.page.html_content)
+    if next_url:
+        logger.warning("Wishlist pagination hit MAX_PAGES=%d; list may be truncated", MAX_PAGES)
+    items = list(by_asin.values())
+    logger.info("Wishlist scrape: %d items over %d page(s), %d priced",
+                len(items), pages, sum(i["price_brl"] is not None for i in items))
 
     if not items:
         logger.warning(
