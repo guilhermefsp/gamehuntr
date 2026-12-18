@@ -21,7 +21,8 @@ permissions:
 
 jobs:
   export:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest became 26.04, unsupported by Playwright 1.60 (uv.lock).
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       # GitHub disables scheduled workflows after 60 days without repo activity
