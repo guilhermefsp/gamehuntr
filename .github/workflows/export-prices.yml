@@ -41,10 +41,10 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Install Scrapling/Playwright browser
-        run: |
-          uv run scrapling install
-          uv run playwright install --with-deps chromium
+      # Not `scrapling install`: it runs the same playwright install but swallows its
+      # error output (failed silently-ish on 2026-12-18).
+      - name: Install Playwright browser
+        run: uv run playwright install --with-deps chromium
 
       - name: Run price export
         env:
