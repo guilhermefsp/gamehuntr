@@ -12,8 +12,11 @@ to each scraper, which should parse tier 1's result first and call
 fetch(url, force_stealth=True) for one retry if it got nothing.
 """
 
+import asyncio
 import logging
+import time
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from scrapling.engines.toolbelt.custom import Response
 from scrapling.fetchers import AsyncFetcher, StealthyFetcher
@@ -22,7 +25,31 @@ from src.scrapers import adaptive  # noqa: F401 - side effect: configures shared
 
 logger = logging.getLogger(__name__)
 
-BLOCK_STATUS_CODES = {403, 429, 503}
+BLOCK_STATUS_CODES = {403, 503}
+RATE_LIMIT_STATUS = 429
+# 429 = "slow down", not "you're blocked": back off and retry tier-1, never escalate
+# to the stealth browser to get around it.
+RATE_LIMIT_RETRIES = 3
+RATE_LIMIT_BACKOFF_S = 15
+
+# Politeness: min seconds between request starts per host, shared by all concurrent
+# callers (bulk export runs several games at once).
+MIN_INTERVAL_S = {"ludopedia.com.br": 1.0}
+_host_locks: dict[str, asyncio.Lock] = {}
+_host_last: dict[str, float] = {}
+
+
+async def _throttle(url: str) -> None:
+    host = (urlparse(url).hostname or "").removeprefix("www.")
+    interval = MIN_INTERVAL_S.get(host)
+    if not interval:
+        return
+    lock = _host_locks.setdefault(host, asyncio.Lock())
+    async with lock:
+        wait = _host_last.get(host, 0) + interval - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _host_last[host] = time.monotonic()
 
 
 @dataclass
@@ -43,21 +70,34 @@ async def fetch(
     Returns None if both applicable tiers fail.
     """
     if not force_stealth:
-        try:
-            page = await AsyncFetcher.get(
-                url,
-                impersonate="chrome",
-                stealthy_headers=True,
-                headers=headers,
-                timeout=timeout,
-                retries=1,
-            )
+        for attempt in range(RATE_LIMIT_RETRIES + 1):
+            await _throttle(url)
+            try:
+                page = await AsyncFetcher.get(
+                    url,
+                    impersonate="chrome",
+                    stealthy_headers=True,
+                    headers=headers,
+                    timeout=timeout,
+                    retries=1,
+                )
+            except Exception as e:
+                logger.warning("Tier-1 fetch failed for %s: %s, falling back to stealth", url, e)
+                break
+            if page.status == RATE_LIMIT_STATUS:
+                if attempt == RATE_LIMIT_RETRIES:
+                    logger.warning("Rate limited (429) for %s after %d retries; giving up", url, attempt)
+                    return None
+                delay = RATE_LIMIT_BACKOFF_S * (attempt + 1)
+                logger.info("Rate limited (429) for %s, backing off %ds", url, delay)
+                await asyncio.sleep(delay)
+                continue
             if page.status not in BLOCK_STATUS_CODES:
                 return FetchResult(page=page, tier="http")
             logger.warning("Tier-1 fetch blocked (status %s) for %s, falling back to stealth", page.status, url)
-        except Exception as e:
-            logger.warning("Tier-1 fetch failed for %s: %s, falling back to stealth", url, e)
+            break
 
+    await _throttle(url)
     try:
         page = await StealthyFetcher.async_fetch(
             url,

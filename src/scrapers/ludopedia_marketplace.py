@@ -23,63 +23,72 @@ def _parse_price(text: str) -> float | None:
         return None
 
 
+_CONDITIONS = {"N": "Novo", "U": "Usado"}
+# Section the game's own listings live in; others (e.g. #ludo-jm-acessorio) are
+# accessories/other products for the same game page.
+_GAME_SECTION_ID = "ludo-jm-jogo"
+
+
+def _text(el, selector: str) -> str:
+    found = el.css(selector)
+    return found[0].get_all_text(separator=" ", strip=True) if found else ""
+
+
 def _parse_rows(page, game_title: str) -> list[dict]:
-    # Adaptive relocation is only applied to this outer row selector: it appears once
-    # per page, so its (url, identifier) fingerprint is unambiguous. The nested per-row
-    # lookups below deliberately use plain (non-adaptive) css() — every row would share
-    # the same identifier string, so a saved fingerprint from one row could get
-    # "relocated" onto an unrelated sibling row and silently return wrong data instead
-    # of a clean empty match. See amazon_wishlist.py for a concrete case of this.
-    rows = page.css("tbody tr", identifier="ludopedia_listing_row", adaptive=True, auto_save=True)
-    if not rows:
-        return []
-
+    """Parses /jogo/{slug}/anuncios (layout since ~2026-12: card list, one
+    <a class="ludo-jm-linha"> per listing, grouped in .ludo-jm-secao sections).
+    Condition, price and listing id come from data-* attributes, not text, so
+    cosmetic changes don't break parsing. game_title kept for the call signature;
+    matching is by section now (the site groups the game's own listings)."""
     listings = []
-    title_lower = game_title.strip().lower()
+    for section in page.css("div.ludo-jm-secao"):
+        is_game = section.attrib.get("id") == _GAME_SECTION_ID
+        section_name = _text(section, ".ludo-jm-secao__nome")
+        section_title = _text(section, ".ludo-jm-secao__titulo")  # "Acessórios", "Combos"
 
-    for row in rows:
-        cells = row.css("td")
-        if len(cells) < 6:
-            continue
+        for row in section.css("a[data-jm-item]"):
+            texto = _text(row, ".ludo-jm-linha__texto")
+            price = row.attrib.get("data-preco")
+            try:
+                price_brl = float(price) if price else None
+            except ValueError:
+                price_brl = _parse_price(_text(row, ".ludo-jm-valor"))
 
-        product_name = cells[0].get_all_text(separator="", strip=True)
-        city = cells[1].get_all_text(separator="", strip=True)
-        condition = cells[2].get_all_text(separator="", strip=True)
+            meta = _text(row, ".ludo-jm-linha__meta").split("·")
+            city = meta[1].strip() if len(meta) > 1 else ""
 
-        notes_els = cells[3].css("span.anuncio-sub-titulo")
-        notes = notes_els[0].get_all_text(separator="", strip=True) if notes_els else ""
+            notes = texto
+            if row.attrib.get("data-leilao") == "1":
+                notes = f"[Leilão] {texto}".strip()
 
-        price_els = cells[4].css("span.proximo_lance")
-        price_brl = _parse_price(price_els[0].get_all_text(separator="", strip=True)) if price_els else None
-
-        link_els = cells[5].css("a")
-        listing_url = link_els[0].attrib.get("href", "") if link_els else ""
-
-        listings.append({
-            "product_name": product_name,
-            "city": city,
-            "condition": condition,
-            "notes": notes,
-            "price_brl": price_brl,
-            "listing_url": listing_url,
-            "is_game_match": product_name.strip().lower() == title_lower,
-        })
-
+            product_name = section_name if is_game else f"{section_title}: {texto or section_name}"
+            listings.append({
+                "product_name": product_name[:256],
+                "city": city[:128],
+                "condition": _CONDITIONS.get(row.attrib.get("data-cond", ""), row.attrib.get("data-cond")),
+                "notes": notes[:512],
+                "price_brl": price_brl,
+                "listing_url": row.attrib.get("href", ""),
+                "is_game_match": is_game,
+            })
     return listings
+
+
+def marketplace_url(game_link: str) -> str:
+    return f"{game_link.rstrip('/')}/anuncios"
 
 
 async def scrape_listings(game_link: str, game_title: str) -> list[dict]:
     """
-    Scrapes the ?v=anuncios page for a game and returns all listings.
+    Scrapes the /jogo/{slug}/anuncios page for a game and returns all listings.
     game_link: e.g. "https://ludopedia.com.br/jogo/terra-mystica"
 
-    Retries once via the tier-2 stealth browser if tier-1 comes back with zero
-    rows — Ludopedia mostly doesn't block tier-1, but an intermittent miss here
-    is otherwise indistinguishable from "this game genuinely has no listings",
-    which previously caused the bot to falsely report "sem anúncios" for games
-    that do have active listings. Same pattern as amazon_wishlist.py.
+    Retries once via the tier-2 stealth browser only if tier-1 returned a page
+    without the #anuncios container (challenge/error page). An empty container
+    means no listings and is trusted, so games without listings cost one request.
+    Rate limits (429) are handled in fetch.py by backing off, never via stealth.
     """
-    url = f"{game_link.rstrip('/')}?v=anuncios"
+    url = marketplace_url(game_link)
 
     result = await fetch_module.fetch(url, headers=_HEADERS)
     if not result:
@@ -87,8 +96,10 @@ async def scrape_listings(game_link: str, game_title: str) -> list[dict]:
 
     listings = _parse_rows(result.page, game_title)
 
-    if not listings:
-        logger.info("Tier-1 marketplace scrape got 0 rows for %s, retrying with stealth browser", game_title)
+    # Listings container present but empty = game genuinely has no listings; only
+    # retry when the page isn't the expected listings page at all.
+    if not listings and not result.page.css("#anuncios"):
+        logger.info("Marketplace page for %s missing listings container, retrying with stealth browser", game_title)
         stealth_result = await fetch_module.fetch(url, headers=_HEADERS, force_stealth=True)
         if stealth_result:
             listings = _parse_rows(stealth_result.page, game_title)

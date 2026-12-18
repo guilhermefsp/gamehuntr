@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 from datetime import datetime
@@ -151,13 +152,16 @@ async def resolve_amazon_price(game: Game, query: str | None = None) -> dict | N
     # 1. PA API (primary)
     item = None
     if amazon.is_available():
-        if not game.asin:
-            results = amazon.search_items(query, count=1)
-            if results and _is_plausible_amazon_match(game.title, results[0].get("title")):
-                if await _save_asin(game.ludopedia_id, results[0]["asin"]):
-                    game.asin = results[0]["asin"]
-        amazon_result = amazon.search_items(game.title, count=1)
-        item = amazon_result[0] if amazon_result else None
+        # SDK is sync: run in a thread so it doesn't block the event loop (bulk export
+        # runs several games concurrently).
+        results = await asyncio.to_thread(amazon.search_items, query, 1)
+        candidate = results[0] if results else None
+        if candidate and not _is_plausible_amazon_match(game.title, candidate.get("title")):
+            candidate = None
+        if candidate and not game.asin:
+            if await _save_asin(game.ludopedia_id, candidate["asin"]):
+                game.asin = candidate["asin"]
+        item = candidate
         if item:
             await _record_price(game, item)
 
@@ -221,7 +225,7 @@ async def fetch_c2c_data(game: Game) -> dict:
     if not game.ludopedia_link:
         return {"c2c_novo_min": None, "c2c_novo_count": 0, "c2c_used_min": None, "c2c_used_count": 0, "c2c_url": None}
 
-    c2c_url = f"{game.ludopedia_link}?v=anuncios"
+    c2c_url = ludopedia_marketplace.marketplace_url(game.ludopedia_link)
 
     try:
         listings = await ludopedia_marketplace.scrape_listings(game.ludopedia_link, game.title)
@@ -478,6 +482,16 @@ async def enrich_bgg(game: Game) -> Game:
                 await session.commit()
                 await session.refresh(g)
                 return g
+    except IntegrityError:
+        # bgg_id already owned by another Ludopedia game (editions/reprints share
+        # one BGG entry). Mark synced without it so we don't re-query BGG every run.
+        logger.info("BGG id for %s already linked to another game; skipping", game.title)
+        async with AsyncSessionLocal() as session:
+            await session.execute(
+                sa_update(Game).where(Game.ludopedia_id == game.ludopedia_id)
+                .values(bgg_synced_at=datetime.utcnow())
+            )
+            await session.commit()
     except Exception as e:
         logger.warning("BGG enrichment failed for %s: %s", game.title, e)
     return game

@@ -9,7 +9,8 @@ logger = logging.getLogger(__name__)
 
 
 def is_available() -> bool:
-    return settings.amazon_access_key not in ("", "unset") and \
+    return settings.amazon_api_enabled and \
+           settings.amazon_access_key not in ("", "unset") and \
            settings.amazon_secret_key not in ("", "unset")
 
 

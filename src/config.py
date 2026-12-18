@@ -19,9 +19,12 @@ class Settings(BaseSettings):
     amazon_secret_key: str = "unset"      # Secret from Creators API portal
     amazon_partner_tag: str = ""
     amazon_credential_version: str = "3.1"  # 3.1=NA/LWA, 3.2=EU/LWA, 3.3=FE/LWA
+    # Explicit opt-in. Keys alone don't mean the API works: account returns 403
+    # AssociateNotEligible until it has qualifying sales. Off → wishlist path.
+    amazon_api_enabled: bool = False
 
-    # Wishlist scraper — automatic fallback used only when the Amazon Creators API
-    # credentials above aren't configured (see src.scrapers.amazon.is_available()).
+    # Wishlist scraper: Amazon price source while the Creators API is disabled
+    # (see src.scrapers.amazon.is_available()).
     wishlist_url: str = ""
 
     # Vercel cron authentication (auto-provided by Vercel)
