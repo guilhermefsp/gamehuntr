@@ -99,7 +99,7 @@ async def scrape_listings(game_link: str, game_title: str) -> list[dict]:
     # Listings container present but empty = game genuinely has no listings; only
     # retry when the page isn't the expected listings page at all.
     if not listings and not result.page.css("#anuncios"):
-        logger.info("Marketplace page for %s missing listings container, retrying with stealth browser", game_title)
+        logger.info("Marketplace page for %s missing listings container, retrying with headless browser (skipped for no-stealth hosts)", game_title)
         stealth_result = await fetch_module.fetch(url, headers=_HEADERS, force_stealth=True)
         if stealth_result:
             listings = _parse_rows(stealth_result.page, game_title)

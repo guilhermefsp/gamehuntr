@@ -39,8 +39,35 @@ _host_locks: dict[str, asyncio.Lock] = {}
 _host_last: dict[str, float] = {}
 
 
+# Hosts where a block (403/503, e.g. a Cloudflare challenge) is respected: no
+# stealth-browser fallback. Ludopedia challenges datacenter IPs (GitHub Actions,
+# 2026-12-18) and its ToS cl. 19.2 needs express authorization for DB
+# reproduction; until they answer the Phase 0 email we take no for an answer.
+NO_STEALTH_HOSTS = {"ludopedia.com.br"}
+# After this many consecutive blocks, stop requesting the host for the rest of
+# the process instead of knocking on every game's page.
+BLOCK_TRIP_THRESHOLD = 5
+_host_blocks: dict[str, int] = {}
+
+
+def _host(url: str) -> str:
+    return (urlparse(url).hostname or "").removeprefix("www.")
+
+
+def host_blocked(url: str) -> bool:
+    return _host_blocks.get(_host(url), 0) >= BLOCK_TRIP_THRESHOLD
+
+
+def _record_block(url: str) -> None:
+    host = _host(url)
+    _host_blocks[host] = _host_blocks.get(host, 0) + 1
+    if _host_blocks[host] == BLOCK_TRIP_THRESHOLD:
+        logger.warning("%s blocked %d times in a row; skipping it for the rest of this run",
+                       host, BLOCK_TRIP_THRESHOLD)
+
+
 async def _throttle(url: str) -> None:
-    host = (urlparse(url).hostname or "").removeprefix("www.")
+    host = _host(url)
     interval = MIN_INTERVAL_S.get(host)
     if not interval:
         return
@@ -65,10 +92,16 @@ async def fetch(
     headers: dict | None = None,
     timeout: int = 20,
 ) -> FetchResult | None:
-    """Tier-1 impersonated HTTP fetch, falling back to tier-2 stealth browser
-    fetch when tier-1 is blocked, errors, or force_stealth is set.
-    Returns None if both applicable tiers fail.
+    """Tier-1 impersonated HTTP fetch, falling back to tier-2 headless browser
+    when tier-1 errors or is blocked, or force_stealth is set. Never solves
+    Cloudflare challenges, and never uses tier 2 for NO_STEALTH_HOSTS.
+    Returns None if the applicable tiers fail or the host is blocked.
     """
+    no_stealth = _host(url) in NO_STEALTH_HOSTS
+    if host_blocked(url):
+        return None
+    if force_stealth and no_stealth:
+        return None
     if not force_stealth:
         for attempt in range(RATE_LIMIT_RETRIES + 1):
             await _throttle(url)
@@ -82,6 +115,9 @@ async def fetch(
                     retries=1,
                 )
             except Exception as e:
+                if no_stealth:
+                    logger.warning("Tier-1 fetch failed for %s: %s", url, e)
+                    return None
                 logger.warning("Tier-1 fetch failed for %s: %s, falling back to stealth", url, e)
                 break
             if page.status == RATE_LIMIT_STATUS:
@@ -93,7 +129,12 @@ async def fetch(
                 await asyncio.sleep(delay)
                 continue
             if page.status not in BLOCK_STATUS_CODES:
+                _host_blocks[_host(url)] = 0
                 return FetchResult(page=page, tier="http")
+            if no_stealth:
+                logger.warning("Blocked (status %s) for %s; respecting it", page.status, url)
+                _record_block(url)
+                return None
             logger.warning("Tier-1 fetch blocked (status %s) for %s, falling back to stealth", page.status, url)
             break
 
@@ -103,7 +144,7 @@ async def fetch(
             url,
             headless=True,
             network_idle=True,
-            solve_cloudflare=True,
+            solve_cloudflare=False,
             timeout=timeout * 1000,
         )
         return FetchResult(page=page, tier="stealth")

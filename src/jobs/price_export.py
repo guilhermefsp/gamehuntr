@@ -8,7 +8,7 @@ from sqlalchemy import select
 from src import services
 from src.database import AsyncSessionLocal
 from src.models import Game
-from src.scrapers import amazon, ludopedia_ranking
+from src.scrapers import amazon, fetch, ludopedia_ranking
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +16,9 @@ DEFAULT_CONCURRENCY = 4
 # GitHub Actions job timeout is 60 min; stop starting new games well before that so
 # the run finishes cleanly instead of being cancelled mid-write.
 DEFAULT_TIME_BUDGET_MIN = 45
+# Hard cap per game, so in-flight games can't run far past the budget (a run on
+# 2026-12-18 overran by 15 min this way).
+PER_GAME_TIMEOUT_S = 120
 ROWS_PER_PAGE = 50
 
 
@@ -126,12 +129,16 @@ async def run_export(
                 game = queue.get_nowait()
             except asyncio.QueueEmpty:
                 return
-            await _refresh_one(game)
+            try:
+                await asyncio.wait_for(_refresh_one(game), PER_GAME_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                logger.warning("Price refresh timed out for %s", game.title)
             done += 1
 
     await asyncio.gather(*(worker() for _ in range(concurrency)))
 
     result = {
+        "ludopedia_blocked": fetch.host_blocked("https://ludopedia.com.br/"),
         "games_total": len(games),
         "games_refreshed": done,
         "games_skipped_time_budget": len(games) - done,
