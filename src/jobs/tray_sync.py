@@ -114,12 +114,13 @@ async def _save_store(store_name: str, host: str, best: dict[tuple[int, str | No
                 s.add(listing)
                 await s.flush()
                 counts["new"] += 1
-            elif (listing.price_brl is None or float(listing.price_brl) != o["price_brl"]
-                  or listing.in_stock != o["in_stock"]):
+            elif services.offer_changed(listing.price_brl, listing.in_stock, o["price_brl"], o["in_stock"]):
                 listing.price_brl, listing.in_stock = o["price_brl"], o["in_stock"]
+                listing.scraped_at = datetime.utcnow()
                 counts["changed"] += 1
             else:
                 listing.url = o["url"]
+                listing.scraped_at = datetime.utcnow()
                 _set_product(listing, o)
                 continue
             listing.url = o["url"]
@@ -128,6 +129,7 @@ async def _save_store(store_name: str, host: str, best: dict[tuple[int, str | No
         for key, listing in existing.items():
             if key not in best and listing.in_stock:
                 listing.in_stock = False
+                listing.scraped_at = datetime.utcnow()
                 s.add(PriceHistory(listing_id=listing.id, price_brl=listing.price_brl, in_stock=False))
                 counts["gone"] += 1
         await s.commit()

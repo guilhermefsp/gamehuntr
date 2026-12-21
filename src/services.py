@@ -713,15 +713,26 @@ async def _save_asin(ludopedia_id: int, asin: str) -> bool:
         return True
 
 
+def offer_changed(old_price, old_in_stock: bool | None, new_price, new_in_stock: bool) -> bool:
+    """True when a reading differs from the listing's stored price/stock. Prices
+    compared rounded to cents (DB Numeric vs scraped float)."""
+    if old_in_stock != new_in_stock:
+        return True
+    if old_price is None or new_price is None:
+        return old_price is not new_price
+    return round(float(old_price), 2) != round(float(new_price), 2)
+
+
 async def _record_price(
     game: Game,
     item: dict,
     store_name: str = AMAZON_STORE_NAME,
     store_base_url: str = "https://www.amazon.com.br",
 ) -> None:
-    """Upsert the (game, store, edition) listing + append history. item["ean"] is
-    optional; stores without barcodes keep one ean=NULL listing per game. With
-    item["asin"] (Amazon) the listing is keyed by ASIN instead."""
+    """Upsert the (game, store, edition) listing; scraped_at = last read. History
+    row only on new listing or price/stock change. item["ean"] is optional; stores
+    without barcodes keep one ean=NULL listing per game. With item["asin"]
+    (Amazon) the listing is keyed by ASIN instead."""
     ean = normalize_ean(item.get("ean"))
     asin = item.get("asin")
     async with AsyncSessionLocal() as session:
@@ -742,6 +753,7 @@ async def _record_price(
         )
         listing = result.scalar_one_or_none()
 
+        changed = True
         if not listing:
             listing = Listing(
                 game_id=game.ludopedia_id,
@@ -755,19 +767,22 @@ async def _record_price(
             session.add(listing)
             await session.flush()
         else:
+            changed = offer_changed(listing.price_brl, listing.in_stock, item["price_brl"], item["in_stock"])
             listing.url = item["url"]
             listing.price_brl = item["price_brl"]
             listing.in_stock = item["in_stock"]
+            listing.scraped_at = datetime.utcnow()
         if asin:
             listing.store_product_id = asin
         if item.get("title"):
             listing.store_product_name = item["title"][:512]
 
-        session.add(PriceHistory(
-            listing_id=listing.id,
-            price_brl=item["price_brl"],
-            in_stock=item["in_stock"],
-        ))
+        if changed:
+            session.add(PriceHistory(
+                listing_id=listing.id,
+                price_brl=item["price_brl"],
+                in_stock=item["in_stock"],
+            ))
         await session.commit()
 
 
