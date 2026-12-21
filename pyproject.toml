@@ -15,6 +15,7 @@ dependencies = [
     "python-dotenv>=1.0",
     "python-amazon-paapi>=6.3",
     "scrapling[fetchers]>=0.4",
+    "anthropic>=2.24.0",
 ]
 
 [project.optional-dependencies]

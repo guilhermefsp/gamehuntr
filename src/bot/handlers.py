@@ -209,10 +209,17 @@ def _format_price_message(result: dict) -> str:
     if result.get("url"):
         amazon_line += f" — [comprar]({result['url']})"
     lines.append(amazon_line)
+    imp = result.get("imported")
+    if imp and imp.get("price_brl"):
+        imp_line = f"🌎 Amazon importado: R$ {imp['price_brl']:.2f} (impostos inclusos, envio mais lento)"
+        if imp.get("url"):
+            imp_line += f" — [comprar]({imp['url']})"
+        lines.append(imp_line)
 
     # Lowest ever
     if result.get("lowest_ever"):
-        lines.append(f"📉 Menor histórico: R$ {result['lowest_ever']:.2f}")
+        suffix = " (importado)" if result.get("lowest_ever_imported") else ""
+        lines.append(f"📉 Menor histórico: R$ {result['lowest_ever']:.2f}{suffix}")
     else:
         lines.append("📉 Menor histórico: primeiro registro")
 

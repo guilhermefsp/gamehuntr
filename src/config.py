@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     # comma/whitespace separated (env WISHLIST_URL) — use wishlist_urls.
     wishlist_url: str = ""
 
+    # Claude API key: Haiku matches new wishlist ASINs to Ludopedia games (src/asin_matcher.py)
+    anthropic_api_key: str = ""
+
     # Vercel cron authentication (auto-provided by Vercel)
     cron_secret: str | None = None
 

@@ -1,0 +1,46 @@
+from src import asin_matcher as m
+
+
+def _setup(monkeypatch, ext, pick, results):
+    async def fake_parse(system, user, schema):
+        return ext if schema is m.Extraction else pick
+
+    async def fake_search(term, tp):
+        return results.get(tp, [])
+
+    monkeypatch.setattr(m, "_parse", fake_parse)
+    monkeypatch.setattr(m, "_search", fake_search)
+
+
+ITO = {"id_jogo": 57964, "nm_jogo": "Ito", "nm_original": "Ito", "ano_publicacao": 2019}
+EXT = m.Extraction(is_board_game=True, is_expansion=False, search_terms=["Ito"])
+
+
+async def test_match(monkeypatch):
+    _setup(monkeypatch, EXT, m.Pick(ludopedia_id=57964, confidence="high", reason="x"), {"b": [ITO]})
+    r = await m.match("MeepleBR, Ito, Party Game")
+    assert r["status"] == "matched" and r["candidate"]["id_jogo"] == 57964
+
+
+async def test_hallucinated_id_discarded(monkeypatch):
+    _setup(monkeypatch, EXT, m.Pick(ludopedia_id=999, confidence="high", reason="x"), {"b": [ITO]})
+    assert (await m.match("Ito"))["status"] == "no_match"
+
+
+async def test_low_confidence_is_no_match(monkeypatch):
+    _setup(monkeypatch, EXT, m.Pick(ludopedia_id=57964, confidence="low", reason="x"), {"b": [ITO]})
+    assert (await m.match("Ito"))["status"] == "no_match"
+
+
+async def test_not_board_game(monkeypatch):
+    ext = m.Extraction(is_board_game=False, is_expansion=False, search_terms=[])
+    _setup(monkeypatch, ext, None, {})
+    assert (await m.match("Jogo Stop Eletrônico"))["status"] == "not_game"
+
+
+async def test_expansion_found_via_expansion_search(monkeypatch):
+    prel = {"id_jogo": 17401, "nm_jogo": "Terraforming Mars: Prelúdio"}
+    ext = m.Extraction(is_board_game=True, is_expansion=True, search_terms=["Terraforming Mars Prelúdio"])
+    _setup(monkeypatch, ext, m.Pick(ludopedia_id=17401, confidence="high", reason="x"), {"e": [prel]})
+    r = await m.match("Expansão Terraforming Mars: Prelúdio")
+    assert r["status"] == "matched" and r["candidate"]["_type"] == "expansion"

@@ -28,6 +28,7 @@ class Game(Base):
 
     listings: Mapped[list["Listing"]] = relationship(back_populates="game")
     eans: Mapped[list["GameEan"]] = relationship(back_populates="game")
+    asins: Mapped[list["GameAsin"]] = relationship(back_populates="game")
     ludopedia_listings: Mapped[list["LudopediaListing"]] = relationship(back_populates="game")
 
 
@@ -42,6 +43,37 @@ class GameEan(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     game: Mapped["Game"] = relationship(back_populates="eans")
+
+
+class GameAsin(Base):
+    """Amazon ASINs for a game. Many per game (national + imported listings); each
+    ASIN → one game. Game.asin stays the primary one (Creators API, "fix" button).
+    imported/seller = last product-page check (src.scrapers.amazon_product)."""
+    __tablename__ = "game_asins"
+
+    asin: Mapped[str] = mapped_column(String(16), primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.ludopedia_id"), index=True)
+    imported: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    seller: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    game: Mapped["Game"] = relationship(back_populates="asins")
+
+
+class AsinLookup(Base):
+    """One row per wishlist ASIN the matcher tried (src.asin_matcher). Stops daily
+    re-asking Haiku about the same item. status: matched | no_match | not_game |
+    error (error = retried next run; delete a row to force a retry)."""
+    __tablename__ = "asin_lookups"
+
+    asin: Mapped[str] = mapped_column(String(16), primary_key=True)
+    title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    status: Mapped[str] = mapped_column(String(16))
+    game_id: Mapped[int | None] = mapped_column(ForeignKey("games.ludopedia_id"), nullable=True)
+    detail: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    attempted_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
 class Store(Base):
@@ -68,6 +100,8 @@ class Listing(Base):
     # Ludopedia C2C). Keyed with (game, store): one listing per edition per store,
     # so deluxe/standard prices never mix in comparisons or lowest-ever.
     ean: Mapped[str | None] = mapped_column(String(14), nullable=True, index=True)
+    # Amazon: one listing per ASIN (national and imported offers of a game differ)
+    asin: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
     scraped_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     game: Mapped["Game"] = relationship(back_populates="listings")

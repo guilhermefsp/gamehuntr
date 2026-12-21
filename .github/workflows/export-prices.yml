@@ -60,6 +60,7 @@ jobs:
           AMAZON_PARTNER_TAG: ${{ secrets.AMAZON_PARTNER_TAG }}
           AMAZON_CREDENTIAL_VERSION: ${{ secrets.AMAZON_CREDENTIAL_VERSION }}
           WISHLIST_URL: ${{ secrets.WISHLIST_URL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: >
           uv run python scripts/export_prices.py
           --ludopedia-top "${{ github.event.inputs.ludopedia_top || '1000' }}"
