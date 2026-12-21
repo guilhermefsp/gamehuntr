@@ -172,3 +172,22 @@ async def scrape_wishlist(url: str) -> list[dict]:
 
     _cache[url] = (time.monotonic(), items)
     return items
+
+
+async def scrape_wishlists(urls: list[str]) -> list[dict]:
+    """Scrape several wishlists sequentially, merged by ASIN. A list that fails is
+    skipped; if an ASIN is on several lists, a priced entry beats an unpriced one."""
+    by_asin: dict[str, dict] = {}
+    for url in urls:
+        try:
+            items = await scrape_wishlist(url)
+        except Exception as e:
+            logger.warning("Wishlist %s failed: %s", url, e)
+            continue
+        for i in items:
+            prev = by_asin.get(i["asin"])
+            if prev is None or (prev["price_brl"] is None and i["price_brl"] is not None):
+                by_asin[i["asin"]] = i
+    if len(urls) > 1:
+        logger.info("Merged %d wishlists: %d unique items", len(urls), len(by_asin))
+    return list(by_asin.values())

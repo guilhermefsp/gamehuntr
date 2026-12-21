@@ -27,7 +27,21 @@ class Game(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
     listings: Mapped[list["Listing"]] = relationship(back_populates="game")
+    eans: Mapped[list["GameEan"]] = relationship(back_populates="game")
     ludopedia_listings: Mapped[list["LudopediaListing"]] = relationship(back_populates="game")
+
+
+class GameEan(Base):
+    """Barcodes for a game. Many per game (printings/editions); each EAN → one game.
+    Stored as 14-digit GTIN — see src.ean.normalize_ean."""
+    __tablename__ = "game_eans"
+
+    ean: Mapped[str] = mapped_column(String(14), primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.ludopedia_id"), index=True)
+    source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    game: Mapped["Game"] = relationship(back_populates="eans")
 
 
 class Store(Base):
@@ -50,6 +64,10 @@ class Listing(Base):
     url: Mapped[str] = mapped_column(String(1024))
     price_brl: Mapped[float | None] = mapped_column(Numeric(10, 2), nullable=True)
     in_stock: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Edition barcode (14-digit GTIN). NULL = store has no barcode (Amazon wishlist,
+    # Ludopedia C2C). Keyed with (game, store): one listing per edition per store,
+    # so deluxe/standard prices never mix in comparisons or lowest-ever.
+    ean: Mapped[str | None] = mapped_column(String(14), nullable=True, index=True)
     scraped_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     game: Mapped["Game"] = relationship(back_populates="listings")

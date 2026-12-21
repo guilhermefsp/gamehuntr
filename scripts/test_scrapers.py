@@ -33,10 +33,10 @@ async def test_ludopedia_marketplace() -> None:
 
 async def test_amazon_wishlist() -> None:
     print("\n--- amazon_wishlist.scrape_wishlist ---")
-    if not settings.wishlist_url:
+    if not settings.wishlist_urls:
         print("WISHLIST_URL not set, skipping.")
         return
-    items = await amazon_wishlist.scrape_wishlist(settings.wishlist_url)
+    items = await amazon_wishlist.scrape_wishlists(settings.wishlist_urls)
     print(f"Got {len(items)} items")
     if items:
         assert set(items[0].keys()) == EXPECTED_WISHLIST_KEYS, f"shape drift: {items[0].keys()}"

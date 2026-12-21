@@ -9,7 +9,8 @@ from sqlalchemy.exc import IntegrityError
 
 from src.config import settings
 from src.database import AsyncSessionLocal
-from src.models import Game, Listing, LudopediaListing, PriceHistory, Store, User
+from src.ean import normalize_ean
+from src.models import Game, GameEan, Listing, LudopediaListing, PriceHistory, Store, User
 from src.scrapers import amazon, bgg, ludopedia
 from src.scrapers import ludopedia_marketplace
 
@@ -171,7 +172,7 @@ async def resolve_amazon_price(game: Game, query: str | None = None) -> dict | N
 
     # 3. Live wishlist scrape fallback (only when the Creators API isn't configured;
     # matches by ASIN or title)
-    if not item and not amazon.is_available() and settings.wishlist_url:
+    if not item and not amazon.is_available() and settings.wishlist_urls:
         item = await _fetch_wishlist_price(game)
 
     return item
@@ -188,12 +189,12 @@ async def update_asin(ludopedia_id: int, asin: str) -> None:
 async def sync_wishlist_prices() -> dict:
     """Scrape the Amazon wishlist, match games to Ludopedia, store prices. No-op once the
     Amazon Creators API is configured (wishlist is only the bridge until then)."""
-    if amazon.is_available() or not settings.wishlist_url:
+    if amazon.is_available() or not settings.wishlist_urls:
         return {"skipped": True}
 
     from src.scrapers import amazon_wishlist
 
-    items = await amazon_wishlist.scrape_wishlist(settings.wishlist_url)
+    items = await amazon_wishlist.scrape_wishlists(settings.wishlist_urls)
     synced = 0
     failed = 0
 
@@ -292,6 +293,37 @@ async def _get_game_by_asin(asin: str) -> Game | None:
     async with AsyncSessionLocal() as session:
         result = await session.execute(select(Game).where(Game.asin == asin))
         return result.scalar_one_or_none()
+
+
+async def get_game_by_ean(raw_ean: str | int) -> Game | None:
+    ean = normalize_ean(raw_ean)
+    if not ean:
+        return None
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            select(Game).join(GameEan, GameEan.game_id == Game.ludopedia_id).where(GameEan.ean == ean)
+        )
+        return result.scalar_one_or_none()
+
+
+async def add_game_ean(ludopedia_id: int, raw_ean: str | int, source: str | None = None) -> bool:
+    """Link a barcode to a game. False if invalid, or already owned by another game
+    (first link wins; conflicts are logged for manual review, never overwritten)."""
+    ean = normalize_ean(raw_ean)
+    if not ean:
+        return False
+    async with AsyncSessionLocal() as session:
+        await session.execute(
+            pg_insert(GameEan)
+            .values(ean=ean, game_id=ludopedia_id, source=source)
+            .on_conflict_do_nothing(index_elements=["ean"])
+        )
+        owner = (await session.execute(select(GameEan.game_id).where(GameEan.ean == ean))).scalar_one()
+        await session.commit()
+    if owner != ludopedia_id:
+        logger.warning("EAN %s already linked to game %s, not %s", ean, owner, ludopedia_id)
+        return False
+    return True
 
 
 async def _resolve_game(query: str) -> Game | None:
@@ -535,12 +567,16 @@ async def _record_price(
     store_name: str = AMAZON_STORE_NAME,
     store_base_url: str = "https://www.amazon.com.br",
 ) -> None:
+    """Upsert the (game, store, edition) listing + append history. item["ean"] is
+    optional; stores without barcodes keep one ean=NULL listing per game."""
+    ean = normalize_ean(item.get("ean"))
     async with AsyncSessionLocal() as session:
         store = await _get_or_create_store(session, store_name, store_base_url)
         result = await session.execute(
             select(Listing).where(
                 Listing.game_id == game.ludopedia_id,
                 Listing.store_id == store.id,
+                Listing.ean == ean if ean else Listing.ean.is_(None),
             )
         )
         listing = result.scalar_one_or_none()
@@ -552,6 +588,7 @@ async def _record_price(
                 url=item["url"],
                 price_brl=item["price_brl"],
                 in_stock=item["in_stock"],
+                ean=ean,
             )
             session.add(listing)
             await session.flush()
@@ -584,7 +621,7 @@ async def _get_stored_amazon_price(game: Game) -> dict | None:
 async def _fetch_wishlist_price(game: Game) -> dict | None:
     from src.scrapers import amazon_wishlist
     try:
-        items = await amazon_wishlist.scrape_wishlist(settings.wishlist_url)
+        items = await amazon_wishlist.scrape_wishlists(settings.wishlist_urls)
         # Match by ASIN if known, otherwise fall back to case-insensitive title match
         match = None
         if game.asin:
@@ -614,12 +651,16 @@ async def _get_or_create_store(session, name: str, base_url: str) -> Store:
     return store
 
 
-async def _get_lowest_ever(ludopedia_id: int) -> float | None:
+async def _get_lowest_ever(ludopedia_id: int, ean: str | None = None) -> float | None:
+    """Lowest recorded price for a game; with ean, only that edition's listings."""
     async with AsyncSessionLocal() as session:
+        conds = [Listing.game_id == ludopedia_id, PriceHistory.price_brl.isnot(None)]
+        if ean:
+            conds.append(Listing.ean == normalize_ean(ean))
         result = await session.execute(
             select(PriceHistory.price_brl)
             .join(Listing, PriceHistory.listing_id == Listing.id)
-            .where(Listing.game_id == ludopedia_id, PriceHistory.price_brl.isnot(None))
+            .where(*conds)
             .order_by(PriceHistory.price_brl.asc())
             .limit(1)
         )

@@ -1,3 +1,5 @@
+import re
+
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -24,7 +26,8 @@ class Settings(BaseSettings):
     amazon_api_enabled: bool = False
 
     # Wishlist scraper: Amazon price source while the Creators API is disabled
-    # (see src.scrapers.amazon.is_available()).
+    # (see src.scrapers.amazon.is_available()). One or more public wishlist URLs,
+    # comma/whitespace separated (env WISHLIST_URL) — use wishlist_urls.
     wishlist_url: str = ""
 
     # Vercel cron authentication (auto-provided by Vercel)
@@ -35,6 +38,10 @@ class Settings(BaseSettings):
     telegram_api_hash: str | None = None
     telegram_session: str | None = None
     telegram_bot_username: str | None = None
+
+    @property
+    def wishlist_urls(self) -> list[str]:
+        return [u for u in re.split(r"[\s,]+", self.wishlist_url) if u]
 
     @model_validator(mode="before")
     @classmethod

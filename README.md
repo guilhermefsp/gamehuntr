@@ -75,7 +75,7 @@ uv run python scripts/setup_webhook.py https://your-app.vercel.app
 | `AMAZON_ACCESS_KEY` | — | Amazon PA API key (optional until obtained) |
 | `AMAZON_SECRET_KEY` | — | Amazon PA API secret |
 | `AMAZON_PARTNER_TAG` | — | Amazon Associates tag |
-| `WISHLIST_URL` | — | Amazon public wishlist URL to scrape |
+| `WISHLIST_URL` | — | Amazon public wishlist URL(s) to scrape; several = comma-separated, merged by ASIN |
 | `CRON_SECRET` | — | Auto-provided by Vercel for cron authentication |
 
 ## Wishlist Scraper
