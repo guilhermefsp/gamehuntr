@@ -45,3 +45,11 @@ def test_pick_offers_in_stock_then_cheapest():
     best = pick_offers([(1, a), (1, b), (1, c), (1, d)])
     assert best[(1, None)] is c
     assert best[(1, "07898572673202")] is d
+
+
+def test_set_product():
+    from src.jobs.tray_sync import _set_product
+    from src.models import Listing
+    l = Listing()
+    _set_product(l, {"id": "243", "name": "Azul", "matched_by": "title"})
+    assert (l.store_product_id, l.store_product_name, l.matched_by) == ("243", "Azul", "title")

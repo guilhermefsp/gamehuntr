@@ -261,7 +261,8 @@ async def _sync_amazon_offer(game: Game, item: dict) -> bool:
         return False
     await _record_price(
         game,
-        {"price_brl": price, "in_stock": True, "url": item["url"], "asin": item["asin"]},
+        {"price_brl": price, "in_stock": True, "url": item["url"], "asin": item["asin"],
+         "title": item.get("title")},
         store_name=AMAZON_IMPORT_STORE_NAME if imported else AMAZON_STORE_NAME,
     )
     return True
@@ -757,6 +758,10 @@ async def _record_price(
             listing.url = item["url"]
             listing.price_brl = item["price_brl"]
             listing.in_stock = item["in_stock"]
+        if asin:
+            listing.store_product_id = asin
+        if item.get("title"):
+            listing.store_product_name = item["title"][:512]
 
         session.add(PriceHistory(
             listing_id=listing.id,

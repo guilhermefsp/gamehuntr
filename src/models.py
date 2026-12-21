@@ -117,6 +117,11 @@ class Listing(Base):
     ean: Mapped[str | None] = mapped_column(String(14), nullable=True, index=True)
     # Amazon: one listing per ASIN (national and imported offers of a game differ)
     asin: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    # The store's own product (Tray product id / ASIN) and its name as the store
+    # shows it, to review matches. matched_by: ean | title | haiku | manual
+    store_product_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    store_product_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    matched_by: Mapped[str | None] = mapped_column(String(16), nullable=True)
     scraped_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     game: Mapped["Game"] = relationship(back_populates="listings")
