@@ -1,4 +1,4 @@
-"""Match an Amazon product (ASIN + messy listing title) to a Ludopedia game.
+"""Match a store product (Amazon ASIN, Tray store item) by its title to a Ludopedia game.
 
 Amazon titles carry publisher, player count, age, marketing text ("MeepleBR, Ito,
 Party Game Cooperativo, ..."), so neither our DB nor Ludopedia's search finds them.
@@ -76,14 +76,15 @@ class Pick(BaseModel):
 
 
 _EXTRACT_SYSTEM = (
-    "You extract board game names from Amazon Brazil product titles so they can be "
+    "You extract board game names from Brazilian store product titles (Amazon, hobby "
+    "game shops) so they can be "
     "searched on Ludopedia (Brazilian board game database). Titles mix publisher "
     "names (MeepleBR, Galápagos, Devir, Asmodee, Grok, PaperGames...), player counts, "
     "ages and marketing text; drop all of that."
 )
 
 _PICK_SYSTEM = (
-    "You match an Amazon Brazil product to one entry of the Ludopedia board game "
+    "You match a Brazilian store product to one entry of the Ludopedia board game "
     "database. Choose the candidate that is the same game as the product. A base game "
     "and its expansion are different games; pick the expansion entry only if the "
     "product is that expansion. Different editions of the same game (2nd edition, "
@@ -109,10 +110,10 @@ async def _parse(system: str, user: str, schema: type[BaseModel]) -> BaseModel |
     return resp.parsed_output
 
 
-async def match(title: str) -> dict:
+async def match(title: str, source: str = "Amazon") -> dict:
     """-> {"status": "matched"|"no_match"|"not_game", "candidate": dict|None,
            "detail": str}. Raises on API errors (caller records status=error)."""
-    ext = await _parse(_EXTRACT_SYSTEM, f"Amazon title: {title}", Extraction)
+    ext = await _parse(_EXTRACT_SYSTEM, f"{source} title: {title}", Extraction)
     if ext is None:
         return {"status": "no_match", "candidate": None, "detail": "extract refused"}
     if not ext.is_board_game:
@@ -139,7 +140,7 @@ async def match(title: str) -> dict:
     )
     pick = await _parse(
         _PICK_SYSTEM,
-        f"Amazon title: {title}\nExpansion: {ext.is_expansion}\n\nLudopedia candidates:\n{lines}",
+        f"{source} title: {title}\nExpansion: {ext.is_expansion}\n\nLudopedia candidates:\n{lines}",
         Pick,
     )
     if pick is None or pick.ludopedia_id is None or pick.confidence != "high":

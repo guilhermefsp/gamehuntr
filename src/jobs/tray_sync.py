@@ -1,0 +1,198 @@
+"""Daily Tray store sync: fetch each store's catalog, match products to games, save
+prices in bulk (one transaction per store).
+
+Matching, cheapest first:
+  1. EAN already in game_eans (any source: Amazon, earlier Tray matches)
+  2. product_lookups cache (one try per EAN, or per store item without EAN)
+  3. exact normalized title == exactly one known Game.title
+  4. Haiku matcher (src.asin_matcher), capped by time budget; products carried by
+     more stores, then in-stock ones, go first. A match also links the EAN, so other stores match via 1.
+"""
+import asyncio
+import logging
+import re
+import time
+import unicodedata
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from src import asin_matcher, services
+from src.database import AsyncSessionLocal
+from src.ean import normalize_ean
+from src.models import Game, GameEan, Listing, PriceHistory, ProductLookup
+from src.scrapers import tray
+
+logger = logging.getLogger(__name__)
+
+RETRY_STATUSES = {"error"}
+
+
+def norm_title(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+
+def lookup_key(offer: dict, host: str) -> str:
+    ean = normalize_ean(offer.get("ean"))
+    return f"ean:{ean}" if ean else f"tray:{host}:{offer['id']}"
+
+
+def pick_offers(matched: list[tuple[int, dict]]) -> dict[tuple[int, str | None], dict]:
+    """One offer per (game, edition EAN) in a store: in-stock first, then cheapest."""
+    best: dict[tuple[int, str | None], dict] = {}
+    for game_id, offer in matched:
+        k = (game_id, normalize_ean(offer.get("ean")))
+        cur = best.get(k)
+        if cur is None or (not offer["in_stock"], offer["price_brl"]) < (not cur["in_stock"], cur["price_brl"]):
+            best[k] = offer
+    return best
+
+
+async def _load_state() -> tuple[dict[str, int], dict[str, ProductLookup], dict[str, set[int]]]:
+    async with AsyncSessionLocal() as s:
+        eans = {e: g for e, g in (await s.execute(select(GameEan.ean, GameEan.game_id))).all()}
+        lookups = {r.key: r for r in (await s.execute(select(ProductLookup))).scalars()}
+        titles: dict[str, set[int]] = {}
+        for gid, title in (await s.execute(select(Game.ludopedia_id, Game.title))).all():
+            titles.setdefault(norm_title(title), set()).add(gid)
+    return eans, lookups, titles
+
+
+async def _save_lookup(key: str, title: str, status: str, game_id: int | None, detail: str) -> None:
+    vals = {"title": title[:512], "status": status, "game_id": game_id, "detail": (detail or "")[:256]}
+    async with AsyncSessionLocal() as s:
+        await s.execute(
+            pg_insert(ProductLookup).values(key=key, **vals).on_conflict_do_update(
+                index_elements=["key"],
+                set_={**vals, "attempts": ProductLookup.attempts + 1, "attempted_at": datetime.utcnow()},
+            )
+        )
+        await s.commit()
+
+
+async def _haiku_match(offer: dict, host: str) -> tuple[str, int | None, str]:
+    """-> (status, game_id, detail). Links the EAN on a match."""
+    try:
+        title = f"{offer['name']} ({offer['brand']})" if offer.get("brand") else offer["name"]
+        r = await asin_matcher.match(title, source="Store")
+        if r["status"] != "matched":
+            return r["status"], None, r["detail"]
+        game = await services._get_or_create_game_from_search(r["candidate"], count_search=False)
+        if offer.get("ean") and not await services.add_game_ean(game.ludopedia_id, offer["ean"], source=f"tray:{host}"):
+            return "error", None, "EAN already linked to another game"
+        return "matched", game.ludopedia_id, r["detail"]
+    except Exception as e:
+        logger.warning("Tray match failed for %r: %s", offer["name"], e)
+        return "error", None, repr(e)[:250]
+
+
+async def _save_store(store_name: str, host: str, best: dict[tuple[int, str | None], dict]) -> dict:
+    """Upsert listings + history on change; listings not in this (complete) catalog
+    go out of stock."""
+    counts = {"new": 0, "changed": 0, "gone": 0}
+    async with AsyncSessionLocal() as s:
+        store = await services._get_or_create_store(s, store_name, f"https://{host}")
+        existing = {
+            (l.game_id, l.ean): l for l in (await s.execute(
+                select(Listing).where(Listing.store_id == store.id).order_by(Listing.id.desc())
+            )).scalars()
+        }
+        for (game_id, ean), o in best.items():
+            listing = existing.get((game_id, ean))
+            if listing is None:
+                listing = Listing(game_id=game_id, store_id=store.id, ean=ean, url=o["url"],
+                                  price_brl=o["price_brl"], in_stock=o["in_stock"])
+                s.add(listing)
+                await s.flush()
+                counts["new"] += 1
+            elif (listing.price_brl is None or float(listing.price_brl) != o["price_brl"]
+                  or listing.in_stock != o["in_stock"]):
+                listing.price_brl, listing.in_stock = o["price_brl"], o["in_stock"]
+                counts["changed"] += 1
+            else:
+                listing.url = o["url"]
+                continue
+            listing.url = o["url"]
+            s.add(PriceHistory(listing_id=listing.id, price_brl=o["price_brl"], in_stock=o["in_stock"]))
+        for key, listing in existing.items():
+            if key not in best and listing.in_stock:
+                listing.in_stock = False
+                s.add(PriceHistory(listing_id=listing.id, price_brl=listing.price_brl, in_stock=False))
+                counts["gone"] += 1
+        await s.commit()
+    return counts
+
+
+async def sync(match_budget_s: float = 600, match_limit: int | None = None,
+               apply: bool = True, stores: list[dict] | None = None) -> dict:
+    """apply=False: fetch + match (Haiku included, within limit), write nothing."""
+    stores = stores or tray.STORES
+    catalogs = await asyncio.gather(*(tray.fetch_catalog(st["host"]) for st in stores))
+    eans, lookups, titles = await _load_state()
+
+    resolved: dict[str, int | None] = {}  # lookup key -> game id (None = skip)
+    pending: dict[str, tuple[dict, str, int]] = {}  # key -> (offer, host, #stores)
+    stats = {"products": 0, "by_ean": 0, "by_cache": 0, "by_title": 0, "pending": 0}
+
+    for st, cat in zip(stores, catalogs):
+        for o in cat or []:
+            stats["products"] += 1
+            key = lookup_key(o, st["host"])
+            if key in resolved or key in pending:
+                if key in pending:
+                    offer, host, n = pending[key]
+                    pending[key] = (offer, host, n + 1)
+                continue
+            ean = normalize_ean(o.get("ean"))
+            row = lookups.get(key)
+            ids = titles.get(norm_title(o["name"]), set())
+            if ean and ean in eans:
+                resolved[key] = eans[ean]
+                stats["by_ean"] += 1
+            elif row and row.status not in RETRY_STATUSES:
+                resolved[key] = row.game_id
+                stats["by_cache"] += 1
+            elif len(ids) == 1:
+                resolved[key] = next(iter(ids))
+                stats["by_title"] += 1
+                if ean and apply:
+                    await services.add_game_ean(resolved[key], ean, source=f"tray-title:{st['host']}")
+            else:
+                pending[key] = (o, st["host"], 1)
+    stats["pending"] = len(pending)
+
+    haiku = {"tried": 0, "matched": 0, "no_match": 0, "not_game": 0, "error": 0}
+    if asin_matcher.is_available() and pending:
+        deadline = time.monotonic() + match_budget_s
+        queue = sorted(pending.items(), key=lambda kv: (-kv[1][2], not kv[1][0]["in_stock"]))
+        for key, (offer, host, _) in queue:
+            if time.monotonic() > deadline or (match_limit is not None and haiku["tried"] >= match_limit):
+                break
+            if apply:
+                status, game_id, detail = await _haiku_match(offer, host)
+                await _save_lookup(key, offer["name"], status, game_id, detail)
+            else:
+                r = await asin_matcher.match(offer["name"], source="Store")
+                status, detail = r["status"], r["detail"]
+                game_id = r["candidate"]["id_jogo"] if r["candidate"] else None
+                print(f"{status:9} {offer['name'][:60]:60} -> {r['candidate']['nm_jogo'] if r['candidate'] else '-'}")
+            haiku["tried"] += 1
+            haiku[status] += 1
+            resolved[key] = game_id
+            logger.info("Tray %s %r -> %s (%s)", host, offer["name"], status, detail)
+
+    saved = {}
+    for st, cat in zip(stores, catalogs):
+        if cat is None:
+            saved[st["name"]] = "fetch failed"
+            continue
+        matched = [(resolved[k], o) for o in cat
+                   if (k := lookup_key(o, st["host"])) in resolved and resolved[k]]
+        best = pick_offers(matched)
+        saved[st["name"]] = await _save_store(st["name"], st["host"], best) if apply else {"would_save": len(best)}
+
+    result = {**stats, "haiku": haiku, "stores": saved}
+    logger.info("Tray sync: %s", result)
+    return result

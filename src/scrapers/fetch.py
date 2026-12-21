@@ -35,6 +35,10 @@ RATE_LIMIT_BACKOFF_S = 15
 # Politeness: min seconds between request starts per host, shared by all concurrent
 # callers (bulk export runs several games at once).
 MIN_INTERVAL_S = {"ludopedia.com.br": 1.0, "amazon.com.br": 1.0}
+# Tray stores (src.scrapers.tray): undocumented JSON API, be polite
+TRAY_HOSTS = {"playeasy.com.br", "tavernareal.com", "placegames.com.br", "engenhodejogos.com.br",
+              "mandala.com.br", "tabulerio.com.br", "mosaicoloja.com.br", "acrosstheboard.com.br"}
+MIN_INTERVAL_S.update({h: 1.0 for h in TRAY_HOSTS})
 _host_locks: dict[str, asyncio.Lock] = {}
 _host_last: dict[str, float] = {}
 
@@ -43,7 +47,7 @@ _host_last: dict[str, float] = {}
 # stealth-browser fallback. Ludopedia challenges datacenter IPs (GitHub Actions,
 # 2026-12-18) and its ToS cl. 19.2 needs express authorization for DB
 # reproduction; until they answer the Phase 0 email we take no for an answer.
-NO_STEALTH_HOSTS = {"ludopedia.com.br"}
+NO_STEALTH_HOSTS = {"ludopedia.com.br"} | TRAY_HOSTS
 # After this many consecutive blocks, stop requesting the host for the rest of
 # the process instead of knocking on every game's page.
 BLOCK_TRIP_THRESHOLD = 5

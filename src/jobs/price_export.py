@@ -20,6 +20,8 @@ DEFAULT_TIME_BUDGET_MIN = 45
 # 2026-12-18 overran by 15 min this way).
 PER_GAME_TIMEOUT_S = 120
 ROWS_PER_PAGE = 50
+# Haiku matching of new Tray products per run (backlog drains over days)
+TRAY_MATCH_BUDGET_S = 600
 
 
 async def _get_tracked_games() -> list[Game]:
@@ -113,6 +115,13 @@ async def run_export(
     wishlist = await services.sync_wishlist_prices()
     logger.info("Wishlist sync: %s", wishlist)
 
+    from src.jobs import tray_sync
+    try:
+        stores = await tray_sync.sync(match_budget_s=TRAY_MATCH_BUDGET_S)
+    except Exception as e:
+        logger.warning("Tray sync failed: %s", e)
+        stores = {"error": repr(e)}
+
     tracked = await _get_tracked_games()
     top = await _ensure_top_ludopedia_games(ludopedia_top_n)
     games = order_games(tracked, top, date.today())
@@ -144,6 +153,7 @@ async def run_export(
         "games_skipped_time_budget": len(games) - done,
         "searched": sum(1 for g in games if (g.search_count or 0) > 0),
         "wishlist": wishlist,
+        "tray": stores,
         "minutes": round((time.monotonic() - start) / 60, 1),
     }
     logger.info("Price export complete: %s", result)

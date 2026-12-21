@@ -216,9 +216,19 @@ def _format_price_message(result: dict) -> str:
             imp_line += f" — [comprar]({imp['url']})"
         lines.append(imp_line)
 
+    # Tray stores (daily prices)
+    for st in result.get("stores") or []:
+        lines.append(f"🏪 {st['store']}: R$ {st['price_brl']:.2f} — [comprar]({st['url']})")
+
     # Lowest ever
     if result.get("lowest_ever"):
-        suffix = " (importado)" if result.get("lowest_ever_imported") else ""
+        where = result.get("lowest_ever_store")
+        if result.get("lowest_ever_imported"):
+            suffix = " (importado)"
+        elif where and where != "Amazon BR":
+            suffix = f" ({where})"
+        else:
+            suffix = ""
         lines.append(f"📉 Menor histórico: R$ {result['lowest_ever']:.2f}{suffix}")
     else:
         lines.append("📉 Menor histórico: primeiro registro")

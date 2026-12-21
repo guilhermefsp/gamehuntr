@@ -65,6 +65,7 @@ async def _build_price_result(game: Game, amazon_query: str) -> dict:
     imported = await _get_stored_amazon_price(game, AMAZON_IMPORT_STORE_NAME)
     # Imports count: they are sometimes cheaper than the national edition
     lowest, lowest_store = await _get_lowest_ever(game.ludopedia_id, with_store=True)
+    stores = await _get_store_offers(game)
 
     return {
         "title": game.title,
@@ -77,6 +78,8 @@ async def _build_price_result(game: Game, amazon_query: str) -> dict:
         "url": item["url"] if item else None,
         "lowest_ever": lowest,
         "lowest_ever_imported": lowest_store == AMAZON_IMPORT_STORE_NAME,
+        "lowest_ever_store": lowest_store,
+        "stores": stores,
         "imported": imported,
         **c2c,
     }
@@ -806,6 +809,23 @@ async def _fetch_wishlist_price(game: Game) -> dict | None:
     except Exception as e:
         logger.warning("Wishlist fallback failed for %s: %s", game.title, e)
     return None
+
+
+async def _get_store_offers(game: Game, limit: int = 3) -> list[dict]:
+    """Cheapest in-stock offer per Tray store (daily sync), cheapest stores first."""
+    from src.scrapers import tray
+    async with AsyncSessionLocal() as session:
+        rows = (await session.execute(
+            select(Store.name, Listing.price_brl, Listing.url)
+            .join(Listing, Listing.store_id == Store.id)
+            .where(Listing.game_id == game.ludopedia_id, Listing.in_stock.is_(True),
+                   Listing.price_brl.isnot(None), Store.name.in_(tray.STORE_NAMES))
+            .order_by(Listing.price_brl.asc())
+        )).all()
+    seen: dict[str, dict] = {}
+    for name, price, url in rows:
+        seen.setdefault(name, {"store": name, "price_brl": float(price), "url": url})
+    return list(seen.values())[:limit]
 
 
 async def _get_or_create_store(session, name: str, base_url: str) -> Store:

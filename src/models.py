@@ -76,6 +76,21 @@ class AsinLookup(Base):
     attempted_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
+class ProductLookup(Base):
+    """Matcher attempts for store products (src.jobs.tray_sync). key = "ean:<gtin14>"
+    (one try per barcode, shared by all stores) or "tray:<host>:<id>" (no EAN).
+    Same statuses as AsinLookup."""
+    __tablename__ = "product_lookups"
+
+    key: Mapped[str] = mapped_column(String(96), primary_key=True)
+    title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    status: Mapped[str] = mapped_column(String(16))
+    game_id: Mapped[int | None] = mapped_column(ForeignKey("games.ludopedia_id"), nullable=True)
+    detail: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    attempted_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
 class Store(Base):
     __tablename__ = "stores"
 
