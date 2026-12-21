@@ -196,3 +196,62 @@ async def sync(match_budget_s: float = 600, match_limit: int | None = None,
     result = {**stats, "haiku": haiku, "stores": saved}
     logger.info("Tray sync: %s", result)
     return result
+
+
+# --- Manual review (scripts.tray_sync --review / --link / --ignore / --retry) ---
+# A lookup row beats the title match, so these also fix wrong title matches.
+
+async def review(statuses: tuple[str, ...] = ("no_match", "not_game", "error")) -> list[ProductLookup]:
+    async with AsyncSessionLocal() as s:
+        return list((await s.execute(
+            select(ProductLookup).where(ProductLookup.status.in_(statuses))
+            .order_by(ProductLookup.status, ProductLookup.title)
+        )).scalars())
+
+
+async def link_manually(key: str, ludopedia_url: str) -> Game | None:
+    """Link a product (lookup key) to the game at a ludopedia.com.br/jogo/ URL. For
+    EAN keys the barcode is (re)assigned to that game, overriding earlier links."""
+    m = services.LUDOPEDIA_JOGO_URL_RE.match(ludopedia_url.strip())
+    if not m:
+        raise ValueError(f"not a Ludopedia /jogo/ URL: {ludopedia_url}")
+    game = await services._resolve_ludopedia_slug(m.group(1))
+    if not game:
+        return None
+    if key.startswith("ean:"):
+        async with AsyncSessionLocal() as s:
+            await s.execute(
+                pg_insert(GameEan).values(ean=key[4:], game_id=game.ludopedia_id, source="manual")
+                .on_conflict_do_update(index_elements=["ean"], set_={"game_id": game.ludopedia_id, "source": "manual"})
+            )
+            await s.commit()
+    await _set_status(key, "matched", game.ludopedia_id)
+    return game
+
+
+async def ignore(key: str) -> None:
+    """Mark a product as not a game (also blocks a wrong title/EAN match)."""
+    if key.startswith("ean:"):
+        async with AsyncSessionLocal() as s:
+            row = await s.get(GameEan, key[4:])
+            if row:
+                await s.delete(row)
+                await s.commit()
+    await _set_status(key, "not_game", None)
+
+
+async def retry(key: str) -> None:
+    """Forget the lookup: Haiku tries the product again next run."""
+    async with AsyncSessionLocal() as s:
+        row = await s.get(ProductLookup, key)
+        if row:
+            await s.delete(row)
+            await s.commit()
+
+
+async def _set_status(key: str, status: str, game_id: int | None) -> None:
+    vals = {"status": status, "game_id": game_id, "detail": "manual"}
+    async with AsyncSessionLocal() as s:
+        await s.execute(pg_insert(ProductLookup).values(key=key, **vals)
+                        .on_conflict_do_update(index_elements=["key"], set_=vals))
+        await s.commit()
