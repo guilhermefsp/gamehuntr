@@ -55,15 +55,15 @@ uv run python main.py
 # 2. Run migrations against Neon
 DATABASE_URL="<neon-url>" uv run alembic upgrade head
 
-# 3. Install Vercel CLI and deploy
-npm install -g vercel
-vercel --prod
+# 3. Import the GitHub repo in Vercel (auto-deploys on push to main)
 
-# 4. Set all env vars in Vercel dashboard (or via CLI)
+# 4. Set all env vars in Vercel dashboard
 
 # 5. Register the Telegram webhook
 uv run python scripts/setup_webhook.py https://your-app.vercel.app
 ```
+
+Vercel notes: code dir is read-only (only `/tmp` writable); no `rewrites` in `vercel.json` (Vercel routes all paths to FastAPI). Details in `.claude/instructions.md`.
 
 ## Environment Variables
 
@@ -105,6 +105,6 @@ uv run python scripts/test_preco.py "Castle Combo"
 # Register Telegram webhook
 uv run python scripts/setup_webhook.py https://your-app.vercel.app
 
-# Deploy to Vercel production
-vercel --prod
+# Deploy to production (Vercel auto-deploys main)
+git push origin main
 ```
