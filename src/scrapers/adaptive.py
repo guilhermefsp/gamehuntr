@@ -6,12 +6,19 @@ scrapers share one SQLite fingerprint file/domain namespace so relocation
 data accumulates instead of fragmenting per-module.
 """
 
+import tempfile
 from pathlib import Path
 
 from scrapling.fetchers import AsyncFetcher, StealthyFetcher
 
-ADAPTIVE_DB_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "scrapling_adaptive.sqlite3"
-ADAPTIVE_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+_DB_NAME = "scrapling_adaptive.sqlite3"
+ADAPTIVE_DB_PATH = Path(__file__).resolve().parent.parent.parent / "data" / _DB_NAME
+try:
+    ADAPTIVE_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+except OSError:
+    # Read-only code dir (Vercel: only /tmp writable). Fingerprints then live per
+    # instance and reset on cold start — fine, relocation is best-effort.
+    ADAPTIVE_DB_PATH = Path(tempfile.gettempdir()) / _DB_NAME
 
 STORAGE_ARGS = {"storage_file": str(ADAPTIVE_DB_PATH)}
 
