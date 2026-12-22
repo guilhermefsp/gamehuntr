@@ -1,0 +1,40 @@
+name: Tray Sync
+
+# Tray catalogs + Haiku matching, apart from the daily export so it can run longer and more often.
+on:
+  schedule:
+    - cron: "30 */6 * * *" # every 6h
+  workflow_dispatch:
+    inputs:
+      budget_min:
+        description: "Haiku matching budget, minutes (job timeout 90)"
+        default: "60"
+
+concurrency:
+  group: tray-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Sync Tray stores
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          LUDOPEDIA_ACCESS_TOKEN: ${{ secrets.LUDOPEDIA_ACCESS_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: uv run python -m scripts.tray_sync --apply --budget-min "${{ github.event.inputs.budget_min || '60' }}"

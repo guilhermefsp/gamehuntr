@@ -21,6 +21,7 @@ STORES = [
     {"name": "TabuleRIO", "host": "www.tabulerio.com.br"},
     {"name": "Mosaico", "host": "www.mosaicoloja.com.br"},
     {"name": "Across the Board", "host": "www.acrosstheboard.com.br"},
+    {"name": "Alquimistas dos Jogos", "host": "www.alquimistasdosjogos.com.br"},
 ]
 STORE_NAMES = {s["name"] for s in STORES}
 
