@@ -1,7 +1,7 @@
 """
 Daily price export: refreshes prices for all previously-searched games plus
 Ludopedia's own top-N ranked games (guaranteed real Ludopedia listings, unlike the
-earlier BGG-CSV-sourced approach — see docs/plans/daily-price-export.md). BGG
+earlier BGG-CSV-sourced approach). BGG
 metadata (rating/weight) is attached best-effort via enrich_bgg when BGG_API_TOKEN
 is set; the export still tracks games and prices fine without it.
 

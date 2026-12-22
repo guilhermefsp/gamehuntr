@@ -9,3 +9,10 @@ dist/
 .vercel
 
 data/
+
+# private notes, kept local only
+.claude/
+AGENTS.md
+PRODUCT_BRIEF.md
+todo.md
+docs/
