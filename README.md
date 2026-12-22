@@ -1,110 +1,30 @@
 # GameHuntr
 
-Telegram bot for Brazilian board game price tracking. Send `/preço <jogo>` and get:
+**Board game prices in Brazil, in one message.**
 
-- **C2C price** — average of "Novo" listings on Ludopedia Marketplace
-- **Amazon price** — current price + in-stock status
-- **Lowest ever** — historical minimum price recorded
+GameHuntr is a Telegram bot that tells you what a board game really costs before you buy it. Ask for a game and it checks the main Brazilian sources at once:
 
-## Commands
+- **Amazon BR**: current price and stock, national and imported
+- **Specialist stores**: the cheapest in-stock offer at hobby shops like PlayEasy, Taverna Real and Mosaico
+- **Ludopedia marketplace**: what players are asking for new and used copies
+- **Lowest ever**: the best price we've recorded, so you know if today's deal is real
 
-| Command | Description |
-|---------|-------------|
-| `/preço <jogo>` | Search game and return current prices |
-| `/preco <jogo>` | ASCII alias (works when `ç` is hard to type) |
+It also shows each game's BoardGameGeek rating and weight.
 
-> BotFather only supports ASCII command names for autocomplete. `/preço` works when typed manually; `/preco` shows in autocomplete.
+## Try it
 
-## Architecture
+Open **[@gamehuntrbot](https://t.me/gamehuntrbot)** on Telegram and send:
 
 ```
-User → Telegram → POST /webhook → Vercel (FastAPI, serverless)
-                                        ↓
-                               Neon PostgreSQL (free tier)
-                                        ↓
-                    Ludopedia API + Marketplace scraper (httpx)
-                    Amazon PA API  ← or wishlist scraper (daily cron)
+/preco Wingspan
 ```
 
-**Local dev** uses Docker Compose (Postgres) + polling mode.
-**Production** runs on Vercel webhook, always on, zero cost. Pushes to `main` auto-deploy via the Vercel GitHub integration.
+You can also paste a Ludopedia or BoardGameGeek link instead of a name. If the bot picks the wrong Amazon listing, tap **"Resultado errado?"** to fix it, and the correction helps every other user.
 
-## Local Setup
+A web version is on the way.
 
-**Requirements:** Python 3.11+, [uv](https://github.com/astral-sh/uv), Docker
+## How it works
 
-```bash
-# 1. Copy and fill in env vars
-cp .env.example .env
+Prices are collected all day. A daily job refreshes the most-searched and top-ranked games, and store catalogs sync every few hours. Your search adds a live check on top of that. Price history is kept for every game, which is how GameHuntr knows the lowest-ever price.
 
-# 2. Start local PostgreSQL
-docker compose up -d
-
-# 3. Run migrations
-uv run alembic upgrade head
-
-# 4. Start bot (polling mode)
-uv run python main.py
-```
-
-## Deploy (Vercel + Neon)
-
-```bash
-# 1. Create a Neon project at neon.tech, copy the connection string
-
-# 2. Run migrations against Neon
-DATABASE_URL="<neon-url>" uv run alembic upgrade head
-
-# 3. Import the GitHub repo in Vercel (auto-deploys on push to main)
-
-# 4. Set all env vars in Vercel dashboard
-
-# 5. Register the Telegram webhook
-uv run python scripts/setup_webhook.py https://your-app.vercel.app
-```
-
-Vercel notes: code dir is read-only (only `/tmp` writable); no `rewrites` in `vercel.json` (Vercel routes all paths to FastAPI). Details in `.claude/instructions.md`.
-
-## Environment Variables
-
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `DATABASE_URL` | ✅ | PostgreSQL connection string |
-| `TELEGRAM_BOT_TOKEN` | ✅ | From @BotFather |
-| `LUDOPEDIA_ACCESS_TOKEN` | ✅ | Ludopedia API token |
-| `AMAZON_ACCESS_KEY` | — | Amazon PA API key (optional until obtained) |
-| `AMAZON_SECRET_KEY` | — | Amazon PA API secret |
-| `AMAZON_PARTNER_TAG` | — | Amazon Associates tag |
-| `WISHLIST_URL` | — | Amazon public wishlist URL(s) to scrape; several = comma-separated, merged by ASIN |
-| `CRON_SECRET` | — | Auto-provided by Vercel for cron authentication |
-
-## Wishlist Scraper
-
-A bridge for Amazon prices until PA API credentials are available. Activates automatically
-(no flag to flip) whenever `AMAZON_ACCESS_KEY`/`AMAZON_SECRET_KEY` aren't configured, and
-turns itself off the moment they are.
-
-- Scrapes a public Amazon wishlist daily at noon UTC
-- Matches each item to a Ludopedia game by title
-- Prices appear on the next `/preço` call
-
-**Enable:** set `WISHLIST_URL=<your-wishlist-url>` in Vercel env vars.
-
-## Common Commands
-
-```bash
-# Local bot (polling)
-uv run python main.py
-
-# Run migrations
-uv run alembic upgrade head
-
-# Test price lookup directly
-uv run python scripts/test_preco.py "Castle Combo"
-
-# Register Telegram webhook
-uv run python scripts/setup_webhook.py https://your-app.vercel.app
-
-# Deploy to production (Vercel auto-deploys main)
-git push origin main
-```
+Built with Python, FastAPI and PostgreSQL. It runs serverless on Vercel, and GitHub Actions run the scheduled jobs.

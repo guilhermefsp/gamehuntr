@@ -1,5 +1,6 @@
 [project]
-name = "gamehunter"
+name = "gamehuntr"
+description = "Board game prices in Brazil, via Telegram."
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
