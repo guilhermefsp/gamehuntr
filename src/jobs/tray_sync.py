@@ -27,6 +27,9 @@ from src.scrapers import tray
 logger = logging.getLogger(__name__)
 
 RETRY_STATUSES = {"error"}
+# conflict = Haiku's game (game_id) differs from the game that already owns the EAN.
+# Not retried; listed by --review. Prices keep going to the EAN owner until fixed
+# with --link (moves the EAN) or --ignore (drops it).
 
 
 def norm_title(s: str) -> str:
@@ -80,12 +83,37 @@ async def _haiku_match(offer: dict, host: str) -> tuple[str, int | None, str]:
         if r["status"] != "matched":
             return r["status"], None, r["detail"]
         game = await services._get_or_create_game_from_search(r["candidate"], count_search=False)
-        if offer.get("ean") and not await services.add_game_ean(game.ludopedia_id, offer["ean"], source=f"tray:{host}"):
-            return "error", None, "EAN already linked to another game"
+        ean = normalize_ean(offer.get("ean"))
+        if ean and not await services.add_game_ean(game.ludopedia_id, ean, source=f"tray:{host}"):
+            return "conflict", game.ludopedia_id, await _owner_detail(ean)
         return "matched", game.ludopedia_id, r["detail"]
     except Exception as e:
         logger.warning("Tray match failed for %r: %s", offer["name"], e)
         return "error", None, repr(e)[:250]
+
+
+async def _owner_detail(ean: str) -> str:
+    async with AsyncSessionLocal() as s:
+        row = (await s.execute(
+            select(Game.ludopedia_id, Game.title, GameEan.source)
+            .join(GameEan, GameEan.game_id == Game.ludopedia_id).where(GameEan.ean == ean)
+        )).first()
+    return f"EAN owned by {row[1]} ({row[0]}, via {row[2]})" if row else "EAN conflict"
+
+
+async def recheck_errors() -> dict:
+    """Re-run Haiku on lookups stuck in 'error' now, instead of waiting for the daily
+    run. EAN conflicts become 'conflict'."""
+    async with AsyncSessionLocal() as s:
+        rows = list((await s.execute(select(ProductLookup).where(ProductLookup.status == "error"))).scalars())
+    counts: dict[str, int] = {}
+    for r in rows:
+        ean = r.key[4:] if r.key.startswith("ean:") else None
+        offer = {"name": r.title or "", "ean": ean, "brand": None}
+        status, game_id, detail = await _haiku_match(offer, "recheck")
+        await _save_lookup(r.key, offer["name"], status, game_id, detail)
+        counts[status] = counts.get(status, 0) + 1
+    return counts
 
 
 def _set_product(listing: Listing, o: dict) -> None:
@@ -163,7 +191,8 @@ async def sync(match_budget_s: float = 600, match_limit: int | None = None,
                 resolved[key] = (eans[ean], "ean")
                 stats["by_ean"] += 1
             elif row and row.status not in RETRY_STATUSES:
-                resolved[key] = (row.game_id, "manual" if row.detail == "manual" else "haiku")
+                gid = None if row.status == "conflict" else row.game_id
+                resolved[key] = (gid, "manual" if row.detail == "manual" else "haiku")
                 stats["by_cache"] += 1
             elif len(ids) == 1:
                 resolved[key] = (next(iter(ids)), "title")
@@ -212,7 +241,7 @@ async def sync(match_budget_s: float = 600, match_limit: int | None = None,
 # --- Manual review (scripts.tray_sync --review / --link / --ignore / --retry) ---
 # A lookup row beats the title match, so these also fix wrong title matches.
 
-async def review(statuses: tuple[str, ...] = ("no_match", "not_game", "error")) -> list[ProductLookup]:
+async def review(statuses: tuple[str, ...] = ("conflict", "no_match", "not_game", "error")) -> list[ProductLookup]:
     async with AsyncSessionLocal() as s:
         return list((await s.execute(
             select(ProductLookup).where(ProductLookup.status.in_(statuses))

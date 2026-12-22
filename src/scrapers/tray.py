@@ -18,7 +18,6 @@ STORES = [
     {"name": "Taverna Real", "host": "www.tavernareal.com"},
     {"name": "Place Games", "host": "www.placegames.com.br"},
     {"name": "Engenho de Jogos", "host": "www.engenhodejogos.com.br"},
-    {"name": "Mandala", "host": "www.mandala.com.br"},
     {"name": "TabuleRIO", "host": "www.tabulerio.com.br"},
     {"name": "Mosaico", "host": "www.mosaicoloja.com.br"},
     {"name": "Across the Board", "host": "www.acrosstheboard.com.br"},

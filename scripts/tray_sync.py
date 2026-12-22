@@ -3,7 +3,7 @@
 unlimited apply). --budget-min M: Haiku time budget. --store NAME: one store.
 Review: --review (no_match/not_game/error list), --matches [--store S] [--by
 ean|title|haiku|manual] (product -> game), --link KEY LUDOPEDIA_URL,
---ignore KEY (not a game), --retry KEY (Haiku again next run)."""
+--ignore KEY (not a game), --retry KEY (Haiku again next run), --recheck-errors."""
 import argparse
 import asyncio
 import json
@@ -16,11 +16,14 @@ from src.scrapers import tray
 async def manual(a) -> None:
     if a.review:
         for r in await tray_sync.review():
-            print(f"{r.status:9} {r.key:40} {(r.title or '')[:60]:60} {r.detail or ''}")
+            pick = f" -> haiku: {r.game_id}" if r.status == "conflict" else ""
+            print(f"{r.status:9} {r.key:40} {(r.title or '')[:60]:60} {r.detail or ''}{pick}")
     elif a.matches:
         for st, mb, pname, title, gid, price, stock, key in await tray_sync.list_matches(a.store, a.by):
             flag = "" if stock else " (esgotado)"
             print(f"{st[:12]:12} {mb or '?':7} {(pname or '?')[:50]:50} -> {title[:40]:40} R$ {price}{flag}  {key}")
+    elif a.recheck_errors:
+        print(await tray_sync.recheck_errors())
     elif a.link:
         g = await tray_sync.link_manually(*a.link)
         print(f"linked {a.link[0]} -> {g.title} ({g.ludopedia_id})" if g else "game not found")
@@ -44,8 +47,9 @@ def main() -> None:
     ap.add_argument("--link", nargs=2, metavar=("KEY", "LUDOPEDIA_URL"))
     ap.add_argument("--ignore", metavar="KEY")
     ap.add_argument("--retry", metavar="KEY")
+    ap.add_argument("--recheck-errors", action="store_true")
     a = ap.parse_args()
-    if a.review or a.matches or a.link or a.ignore or a.retry:
+    if a.review or a.matches or a.recheck_errors or a.link or a.ignore or a.retry:
         asyncio.run(manual(a))
         return
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
