@@ -64,7 +64,8 @@ class Extraction(BaseModel):
     is_accessory: bool = Field(
         description="True for an add-on that is not itself a game: sleeves, inserts/organizers, "
         "3D tokens ('3Ds'), upgrade/component kits, dashboards, playmats, metal coins, "
-        "brindes (freebies). False for real expansions and promo packs listed as games."
+        "brindes (freebies). False for real expansions and promo packs listed as games, "
+        "and for a game sold with a bonus (game + metal coins/sleeves): that is the game."
     )
     is_expansion: bool
     search_terms: list[str] = Field(
@@ -91,7 +92,8 @@ _EXTRACT_SYSTEM = (
 
 _ACCESSORY_PICK_SYSTEM = (
     "The product is an accessory (sleeves, insert, 3D tokens, kit, brinde...) for a "
-    "board game. Choose the Ludopedia candidate it is made for (usually the base game). "
+    "board game. Choose the Ludopedia candidate it is made for: the base game, not an "
+    "entry for the accessory itself (Ludopedia lists some accessories as expansions). "
     "If unclear, return null."
 )
 

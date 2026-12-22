@@ -375,6 +375,19 @@ async def link_manually(key: str, ludopedia_url: str) -> Game | None:
     return game
 
 
+async def mark_accessory(key: str, ludopedia_url: str) -> Game | None:
+    """Mark a product as an accessory for the game at a Ludopedia /jogo/ URL (never listed)."""
+    m = services.LUDOPEDIA_JOGO_URL_RE.match(ludopedia_url.strip())
+    if not m:
+        raise ValueError(f"not a Ludopedia /jogo/ URL: {ludopedia_url}")
+    game = await services._resolve_ludopedia_slug(m.group(1))
+    if not game:
+        return None
+    await ignore(key)  # drops a wrong EAN link
+    await _set_status(key, "accessory", game.ludopedia_id)
+    return game
+
+
 async def ignore(key: str) -> None:
     """Mark a product as not a game (also blocks a wrong title/EAN match)."""
     if key.startswith("ean:"):
