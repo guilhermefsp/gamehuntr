@@ -14,14 +14,15 @@ MAX_PAGES = 200  # safety cap (10k products)
 
 # name = Store.name in the DB
 STORES = [
-    {"name": "PlayEasy", "host": "www.playeasy.com.br"},
-    {"name": "Taverna Real", "host": "www.tavernareal.com"},
-    {"name": "Place Games", "host": "www.placegames.com.br"},
-    {"name": "Engenho de Jogos", "host": "www.engenhodejogos.com.br"},
-    {"name": "TabuleRIO", "host": "www.tabulerio.com.br"},
-    {"name": "Mosaico", "host": "www.mosaicoloja.com.br"},
     {"name": "Across the Board", "host": "www.acrosstheboard.com.br"},
     {"name": "Alquimistas dos Jogos", "host": "www.alquimistasdosjogos.com.br"},
+    {"name": "Engenho de Jogos", "host": "www.engenhodejogos.com.br"},
+    {"name": "Masmorra", "host": "www.masmorra.com.br"},
+    {"name": "Mosaico", "host": "www.mosaicoloja.com.br"},
+    {"name": "Place Games", "host": "www.placegames.com.br"},
+    {"name": "PlayEasy", "host": "www.playeasy.com.br"},
+    {"name": "TabuleRIO", "host": "www.tabulerio.com.br"},
+    {"name": "Taverna Real", "host": "www.tavernareal.com"},
 ]
 STORE_NAMES = {s["name"] for s in STORES}
 

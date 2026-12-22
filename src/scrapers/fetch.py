@@ -36,9 +36,9 @@ RATE_LIMIT_BACKOFF_S = 15
 # callers (bulk export runs several games at once).
 MIN_INTERVAL_S = {"ludopedia.com.br": 1.0, "amazon.com.br": 1.0}
 # Tray stores (src.scrapers.tray): undocumented JSON API, be polite
-TRAY_HOSTS = {"playeasy.com.br", "tavernareal.com", "placegames.com.br", "engenhodejogos.com.br",
-              "tabulerio.com.br", "mosaicoloja.com.br", "acrosstheboard.com.br",
-              "alquimistasdosjogos.com.br"}
+TRAY_HOSTS = {"acrosstheboard.com.br", "alquimistasdosjogos.com.br", "engenhodejogos.com.br",
+              "masmorra.com.br", "mosaicoloja.com.br", "placegames.com.br", "playeasy.com.br", "tabulerio.com.br",
+              "tavernareal.com"}  # keep in sync with tray.STORES
 MIN_INTERVAL_S.update({h: 1.0 for h in TRAY_HOSTS})
 _host_locks: dict[str, asyncio.Lock] = {}
 _host_last: dict[str, float] = {}
