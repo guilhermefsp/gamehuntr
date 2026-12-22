@@ -218,7 +218,8 @@ def _format_price_message(result: dict) -> str:
 
     # Tray stores (daily prices)
     for st in result.get("stores") or []:
-        lines.append(f"🏪 {st['store']}: R$ {st['price_brl']:.2f} — [comprar]({st['url']})")
+        used = " (usado)" if st.get("used") else ""
+        lines.append(f"🏪 {st['store']}{used}: R$ {st['price_brl']:.2f} — [comprar]({st['url']})")
 
     # Lowest ever
     if result.get("lowest_ever"):

@@ -59,12 +59,18 @@ class Extraction(BaseModel):
         description="True for any tabletop game: hobby, party, card, dice, and mass-market "
         "family games (Estrela, Grow, Hasbro: Detetive, Banco Imobiliário, War), "
         "including ones with a companion app. False only for toys, electronic/handheld "
-        "games, puzzles, RPG books, accessories (sleeves, organizers)."
+        "games, puzzles, RPG books, accessories (see is_accessory)."
+    )
+    is_accessory: bool = Field(
+        description="True for an add-on that is not itself a game: sleeves, inserts/organizers, "
+        "3D tokens ('3Ds'), upgrade/component kits, dashboards, playmats, metal coins, "
+        "brindes (freebies). False for real expansions and promo packs listed as games."
     )
     is_expansion: bool
     search_terms: list[str] = Field(
         description="1-3 game-name queries, most likely first: Brazilian title as printed, "
         "then original/English title if known. Expansions: include base game name. "
+        "Accessories: the game the accessory is for. "
         "Name only: no publisher, player count, age, edition marketing."
     )
 
@@ -83,6 +89,12 @@ _EXTRACT_SYSTEM = (
     "ages and marketing text; drop all of that."
 )
 
+_ACCESSORY_PICK_SYSTEM = (
+    "The product is an accessory (sleeves, insert, 3D tokens, kit, brinde...) for a "
+    "board game. Choose the Ludopedia candidate it is made for (usually the base game). "
+    "If unclear, return null."
+)
+
 _PICK_SYSTEM = (
     "You match a Brazilian store product to one entry of the Ludopedia board game "
     "database. Choose the candidate that is the same game as the product. A base game "
@@ -90,7 +102,8 @@ _PICK_SYSTEM = (
     "product is that expansion. Different editions of the same game (2nd edition, "
     "deluxe) count as the same game unless Ludopedia lists that edition separately "
     "and a candidate is it. Each candidate is labeled base game or expansion by "
-    "Ludopedia; trust that label (a base game's full title can have a subtitle). If no "
+    "Ludopedia; trust that label (a base game's full title can have a subtitle). A "
+    "promo pack or bundle (base + expansion) is not the base game alone. If no "
     "candidate is the product, return null. Prefer null over a guess."
 )
 
@@ -111,17 +124,19 @@ async def _parse(system: str, user: str, schema: type[BaseModel]) -> BaseModel |
 
 
 async def match(title: str, source: str = "Amazon") -> dict:
-    """-> {"status": "matched"|"no_match"|"not_game", "candidate": dict|None,
-           "detail": str}. Raises on API errors (caller records status=error)."""
+    """-> {"status": "matched"|"accessory"|"no_match"|"not_game", "candidate": dict|None,
+           "detail": str}. accessory: candidate = the game it is for (may be None).
+    Raises on API errors (caller records status=error)."""
     ext = await _parse(_EXTRACT_SYSTEM, f"{source} title: {title}", Extraction)
     if ext is None:
         return {"status": "no_match", "candidate": None, "detail": "extract refused"}
-    if not ext.is_board_game:
+    accessory = ext.is_accessory
+    if not ext.is_board_game and not accessory:
         return {"status": "not_game", "candidate": None, "detail": "not a board game"}
 
     # Ludopedia search filters by type; expansions are invisible to a base search.
     # Search the likely type first, the other one too (Haiku can misjudge).
-    types = ["e", "b"] if ext.is_expansion else ["b", "e"]
+    types = ["e", "b"] if ext.is_expansion and not accessory else ["b", "e"]
     candidates: dict[int, dict] = {}
     # Next term only if earlier ones found nothing (saves API calls)
     for term in ext.search_terms[:3]:
@@ -131,7 +146,7 @@ async def match(title: str, source: str = "Amazon") -> dict:
         if candidates:
             break
     if not candidates:
-        return {"status": "no_match", "candidate": None,
+        return {"status": "accessory" if accessory else "no_match", "candidate": None,
                 "detail": f"no Ludopedia results for {ext.search_terms}"}
 
     lines = "\n".join(
@@ -139,14 +154,15 @@ async def match(title: str, source: str = "Amazon") -> dict:
         for c in list(candidates.values())[:MAX_CANDIDATES]
     )
     pick = await _parse(
-        _PICK_SYSTEM,
+        _ACCESSORY_PICK_SYSTEM if accessory else _PICK_SYSTEM,
         f"{source} title: {title}\nExpansion: {ext.is_expansion}\n\nLudopedia candidates:\n{lines}",
         Pick,
     )
+    miss = "accessory" if accessory else "no_match"
     if pick is None or pick.ludopedia_id is None or pick.confidence != "high":
         why = pick.reason if pick else "pick refused"
-        return {"status": "no_match", "candidate": None, "detail": why}
+        return {"status": miss, "candidate": None, "detail": why}
     chosen = candidates.get(pick.ludopedia_id)
     if chosen is None:  # id not among candidates -> discard
-        return {"status": "no_match", "candidate": None, "detail": f"invalid id {pick.ludopedia_id}"}
-    return {"status": "matched", "candidate": chosen, "detail": pick.reason}
+        return {"status": miss, "candidate": None, "detail": f"invalid id {pick.ludopedia_id}"}
+    return {"status": miss if accessory else "matched", "candidate": chosen, "detail": pick.reason}

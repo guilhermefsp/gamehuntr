@@ -122,6 +122,8 @@ class Listing(Base):
     store_product_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     store_product_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
     matched_by: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Store sells it used/damaged (seminovo, avariado, bazar), from the product name
+    used: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     scraped_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     game: Mapped["Game"] = relationship(back_populates="listings")

@@ -304,7 +304,7 @@ async def match_new_wishlist_asins(items: list[dict]) -> dict:
         if i["asin"] not in known and i.get("title")
         and (i["asin"] not in tried or tried[i["asin"]].status in RETRY_STATUSES)
     ]
-    counts = {"tried": len(todo), "matched": 0, "no_match": 0, "not_game": 0, "error": 0}
+    counts = {"tried": len(todo), "matched": 0, "accessory": 0, "no_match": 0, "not_game": 0, "error": 0}
     for item in todo:
         game_id = None
         try:
@@ -836,16 +836,16 @@ async def _get_store_offers(game: Game, limit: int = 3) -> list[dict]:
     from src.scrapers import stores
     async with AsyncSessionLocal() as session:
         rows = (await session.execute(
-            select(Store.name, Listing.price_brl, Listing.url)
+            select(Store.name, Listing.price_brl, Listing.url, Listing.used)
             .join(Listing, Listing.store_id == Store.id)
             .where(Listing.game_id == game.ludopedia_id, Listing.in_stock.is_(True),
                    Listing.price_brl.isnot(None), Store.name.in_(stores.STORE_NAMES))
-            .order_by(Listing.price_brl.asc())
+            .order_by(Listing.used.asc(), Listing.price_brl.asc())
         )).all()
-    seen: dict[str, dict] = {}
-    for name, price, url in rows:
-        seen.setdefault(name, {"store": name, "price_brl": float(price), "url": url})
-    return list(seen.values())[:limit]
+    seen: dict[str, dict] = {}  # new offer wins over a used one in the same store
+    for name, price, url, used in rows:
+        seen.setdefault(name, {"store": name, "price_brl": float(price), "url": url, "used": used})
+    return sorted(seen.values(), key=lambda o: o["price_brl"])[:limit]
 
 
 async def _get_or_create_store(session, name: str, base_url: str) -> Store:
@@ -862,7 +862,7 @@ async def _get_lowest_ever(ludopedia_id: int, ean: str | None = None, with_store
     """Lowest recorded price for a game (all stores, imports included); with ean,
     only that edition's listings. with_store=True → (price, store name)."""
     async with AsyncSessionLocal() as session:
-        conds = [Listing.game_id == ludopedia_id, PriceHistory.price_brl.isnot(None)]
+        conds = [Listing.game_id == ludopedia_id, PriceHistory.price_brl.isnot(None), Listing.used.is_(False)]
         if ean:
             conds.append(Listing.ean == normalize_ean(ean))
         result = await session.execute(

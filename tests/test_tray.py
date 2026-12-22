@@ -38,13 +38,15 @@ def test_norm_title():
 
 
 def test_pick_offers_in_stock_then_cheapest():
-    a = {"ean": None, "in_stock": False, "price_brl": 100.0}
-    b = {"ean": None, "in_stock": True, "price_brl": 200.0}
-    c = {"ean": None, "in_stock": True, "price_brl": 150.0}
-    d = {"ean": "7898572673202", "in_stock": True, "price_brl": 90.0}
-    best = pick_offers([(1, a), (1, b), (1, c), (1, d)])
-    assert best[(1, None)] is c
-    assert best[(1, "07898572673202")] is d
+    a = {"ean": None, "in_stock": False, "price_brl": 100.0, "name": "Azul"}
+    b = {"ean": None, "in_stock": True, "price_brl": 200.0, "name": "Azul"}
+    c = {"ean": None, "in_stock": True, "price_brl": 150.0, "name": "Azul"}
+    d = {"ean": "7898572673202", "in_stock": True, "price_brl": 90.0, "name": "Azul"}
+    u = {"ean": None, "in_stock": True, "price_brl": 50.0, "name": "Azul Seminovo"}
+    best = pick_offers([(1, a), (1, b), (1, c), (1, d), (1, u)])
+    assert best[(1, None, False)] is c
+    assert best[(1, "07898572673202", False)] is d
+    assert best[(1, None, True)] is u
 
 
 def test_set_product():
@@ -53,3 +55,24 @@ def test_set_product():
     l = Listing()
     _set_product(l, {"id": "243", "name": "Azul", "matched_by": "title"})
     assert (l.store_product_id, l.store_product_name, l.matched_by) == ("243", "Azul", "title")
+    _set_product(l, {"id": "9", "name": "Telestrations - BAZAR DOS ALQUIMISTAS"})
+    assert l.used is True
+    _set_product(l, {"id": "9", "name": "Jogo Abusado"})
+    assert l.used is False
+
+
+def test_ean_outliers():
+    from src.jobs.tray_sync import ean_outliers, lookup_key
+    e1, e2, e3 = "7898572673202", "7898733570180", "0000000000017"
+    sts = [{"host": "a"}, {"host": "b"}, {"host": "c"}]
+    cats = [[{"id": 1, "ean": e1, "name": "Captain Flip"}, {"id": 2, "ean": e2, "name": "Red7"},
+             {"id": 3, "ean": e3, "name": "Nimalia"}],
+            [{"id": 1, "ean": e1, "name": "Captain Flip + Expansão Jaws of the Kraken"},
+             {"id": 2, "ean": e2, "name": "Red 7 (Jogo de Cartas)"}, {"id": 3, "ean": e3, "name": "Cyclades"},
+             {"id": 4, "ean": "0000000000024", "name": "Kingdomino Origins"}],
+            [{"id": 1, "ean": e1, "name": "Captain Flip"},
+             {"id": 4, "ean": "0000000000024", "name": "Kingdomino Origins - Aberto/Usado"}]]
+    out = ean_outliers(sts, cats)
+    assert out == {("b", 1), ("a", 3), ("b", 3)}
+    assert lookup_key({"ean": e1, "id": 1}, "b", "tray", out) == "tray:b:1"
+    assert lookup_key({"ean": e1, "id": 1}, "a", "tray", out) == "ean:0" + e1
