@@ -1,4 +1,3 @@
 {
-  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }],
   "crons": [{ "path": "/cron/scrape-wishlist", "schedule": "0 12 * * *" }]
 }
