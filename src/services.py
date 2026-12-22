@@ -832,14 +832,14 @@ async def _fetch_wishlist_price(game: Game) -> dict | None:
 
 
 async def _get_store_offers(game: Game, limit: int = 3) -> list[dict]:
-    """Cheapest in-stock offer per Tray store (daily sync), cheapest stores first."""
-    from src.scrapers import tray
+    """Cheapest in-stock offer per catalog-synced store (Tray, Nuvemshop), cheapest stores first."""
+    from src.scrapers import stores
     async with AsyncSessionLocal() as session:
         rows = (await session.execute(
             select(Store.name, Listing.price_brl, Listing.url)
             .join(Listing, Listing.store_id == Store.id)
             .where(Listing.game_id == game.ludopedia_id, Listing.in_stock.is_(True),
-                   Listing.price_brl.isnot(None), Store.name.in_(tray.STORE_NAMES))
+                   Listing.price_brl.isnot(None), Store.name.in_(stores.STORE_NAMES))
             .order_by(Listing.price_brl.asc())
         )).all()
     seen: dict[str, dict] = {}

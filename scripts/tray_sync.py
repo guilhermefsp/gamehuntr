@@ -1,4 +1,4 @@
-"""Tray store sync. Dry run by default (fetch + match, prints, saves nothing).
+"""Store catalog sync (Tray + Nuvemshop). Dry run by default (fetch + match, prints, saves nothing).
 --apply: save matches, EANs, prices. --limit N: max Haiku matches (default 20 dry,
 unlimited apply). --budget-min M: Haiku time budget. --store NAME: one store.
 Review: --review (no_match/not_game/error list), --matches [--store S] [--by
@@ -10,7 +10,7 @@ import json
 import logging
 
 from src.jobs import tray_sync
-from src.scrapers import tray
+from src.scrapers import stores as registry
 
 
 async def manual(a) -> None:
@@ -53,7 +53,7 @@ def main() -> None:
         asyncio.run(manual(a))
         return
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    stores = [s for s in tray.STORES if not a.store or s["name"].lower() == a.store.lower()]
+    stores = [s for s in registry.STORES if not a.store or s["name"].lower() == a.store.lower()]
     limit = a.limit if a.limit is not None else (None if a.apply else 20)
     r = asyncio.run(tray_sync.sync(match_budget_s=a.budget_min * 60, match_limit=limit,
                                    apply=a.apply, stores=stores))

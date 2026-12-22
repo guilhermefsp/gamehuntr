@@ -1,6 +1,6 @@
-name: Tray Sync
+name: Store Sync (Tray + Nuvemshop)
 
-# Tray catalogs + Haiku matching, apart from the daily export so it can run longer and more often.
+# Tray + Nuvemshop catalogs (src.scrapers.stores) + Haiku matching, apart from the daily export so it can run longer and more often.
 on:
   schedule:
     - cron: "30 */6 * * *" # every 6h
@@ -32,7 +32,7 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Sync Tray stores
+      - name: Sync stores
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }} # required by Settings

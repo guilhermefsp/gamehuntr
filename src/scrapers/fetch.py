@@ -39,7 +39,9 @@ MIN_INTERVAL_S = {"ludopedia.com.br": 1.0, "amazon.com.br": 1.0}
 TRAY_HOSTS = {"acrosstheboard.com.br", "alquimistasdosjogos.com.br", "engenhodejogos.com.br",
               "masmorra.com.br", "mosaicoloja.com.br", "placegames.com.br", "playeasy.com.br", "tabulerio.com.br",
               "tavernareal.com"}  # keep in sync with tray.STORES
-MIN_INTERVAL_S.update({h: 1.0 for h in TRAY_HOSTS})
+NUVEMSHOP_HOSTS = {"caixinhaboardgames.com.br", "labordo.com.br", "ludostation.com.br",
+                   "mundodosjogos.com.br", "toysforfans.com.br"}  # keep in sync with nuvemshop.STORES
+MIN_INTERVAL_S.update({h: 1.0 for h in TRAY_HOSTS | NUVEMSHOP_HOSTS})
 _host_locks: dict[str, asyncio.Lock] = {}
 _host_last: dict[str, float] = {}
 
@@ -48,7 +50,7 @@ _host_last: dict[str, float] = {}
 # stealth-browser fallback. Ludopedia challenges datacenter IPs (GitHub Actions,
 # 2026-12-18) and its ToS cl. 19.2 needs express authorization for DB
 # reproduction; until they answer the Phase 0 email we take no for an answer.
-NO_STEALTH_HOSTS = {"ludopedia.com.br"} | TRAY_HOSTS
+NO_STEALTH_HOSTS = {"ludopedia.com.br"} | TRAY_HOSTS | NUVEMSHOP_HOSTS
 # After this many consecutive blocks, stop requesting the host for the rest of
 # the process instead of knocking on every game's page.
 BLOCK_TRIP_THRESHOLD = 5

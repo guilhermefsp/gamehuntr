@@ -1,9 +1,10 @@
-"""Daily Tray store sync: fetch each store's catalog, match products to games, save
-prices in bulk (one transaction per store).
+"""Store catalog sync (Tray + Nuvemshop, src.scrapers.stores): fetch each store's
+catalog, match products to games, save prices in bulk (one transaction per store).
 
 Matching, cheapest first:
   1. EAN already in game_eans (any source: Amazon, earlier Tray matches)
-  2. product_lookups cache (one try per EAN, or per store item without EAN)
+  2. product_lookups cache (one try per EAN, or per store item without EAN);
+     no EAN: also a cached verdict for the same normalized product title (other store)
   3. exact normalized title == exactly one known Game.title
   4. Haiku matcher (src.asin_matcher), capped by time budget; products carried by
      more stores, then in-stock ones, go first. A match also links the EAN, so other stores match via 1.
@@ -22,11 +23,13 @@ from src import asin_matcher, services
 from src.database import AsyncSessionLocal
 from src.ean import normalize_ean
 from src.models import Game, GameEan, Listing, PriceHistory, ProductLookup
-from src.scrapers import tray
+from src.scrapers import stores as registry
 
 logger = logging.getLogger(__name__)
 
 RETRY_STATUSES = {"error"}
+# A complete catalog missing more than this many in-stock listings is treated as broken.
+GONE_MIN, GONE_MAX_SHARE = 20, 0.5
 # conflict = Haiku's game (game_id) differs from the game that already owns the EAN.
 # Not retried; listed by --review. Prices keep going to the EAN owner until fixed
 # with --link (moves the EAN) or --ignore (drops it).
@@ -37,9 +40,22 @@ def norm_title(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
-def lookup_key(offer: dict, host: str) -> str:
+def lookup_key(offer: dict, host: str, platform: str = "tray") -> str:
     ean = normalize_ean(offer.get("ean"))
-    return f"ean:{ean}" if ean else f"tray:{host}:{offer['id']}"
+    return f"ean:{ean}" if ean else f"{platform}:{host}:{offer['id']}"
+
+
+TITLE_CACHE_STATUSES = {"matched", "no_match", "not_game"}
+
+
+def title_verdicts(lookups) -> dict[str, tuple[str, int | None]]:
+    """normalized product title -> (status, game_id), only where every cached lookup
+    with that title agrees. Lets a store without EANs reuse another store's verdict."""
+    seen: dict[str, set[tuple[str, int | None]]] = {}
+    for r in lookups:
+        if r.status in TITLE_CACHE_STATUSES and r.title:
+            seen.setdefault(norm_title(r.title), set()).add((r.status, r.game_id))
+    return {t: next(iter(v)) for t, v in seen.items() if len(v) == 1 and t}
 
 
 def pick_offers(matched: list[tuple[int, dict]]) -> dict[tuple[int, str | None], dict]:
@@ -88,7 +104,7 @@ async def _haiku_match(offer: dict, host: str) -> tuple[str, int | None, str]:
             return "conflict", game.ludopedia_id, await _owner_detail(ean)
         return "matched", game.ludopedia_id, r["detail"]
     except Exception as e:
-        logger.warning("Tray match failed for %r: %s", offer["name"], e)
+        logger.warning("Store match failed for %r: %s", offer["name"], e)
         return "error", None, repr(e)[:250]
 
 
@@ -154,12 +170,19 @@ async def _save_store(store_name: str, host: str, best: dict[tuple[int, str | No
             listing.url = o["url"]
             _set_product(listing, o)
             s.add(PriceHistory(listing_id=listing.id, price_brl=o["price_brl"], in_stock=o["in_stock"]))
-        for key, listing in existing.items():
-            if key not in best and listing.in_stock:
-                listing.in_stock = False
-                listing.scraped_at = datetime.utcnow()
-                s.add(PriceHistory(listing_id=listing.id, price_brl=listing.price_brl, in_stock=False))
-                counts["gone"] += 1
+        gone = [l for k, l in existing.items() if k not in best and l.in_stock]
+        in_stock = sum(1 for l in existing.values() if l.in_stock)
+        if len(gone) > max(GONE_MIN, in_stock * GONE_MAX_SHARE):
+            # Likely a broken/partial catalog (theme change, store hiccup), not a sellout.
+            logger.warning("%s: %d of %d in-stock listings missing; not marking them gone",
+                           store_name, len(gone), in_stock)
+            counts["gone_skipped"] = len(gone)
+            gone = []
+        for listing in gone:
+            listing.in_stock = False
+            listing.scraped_at = datetime.utcnow()
+            s.add(PriceHistory(listing_id=listing.id, price_brl=listing.price_brl, in_stock=False))
+            counts["gone"] += 1
         await s.commit()
     return counts
 
@@ -167,18 +190,19 @@ async def _save_store(store_name: str, host: str, best: dict[tuple[int, str | No
 async def sync(match_budget_s: float = 600, match_limit: int | None = None,
                apply: bool = True, stores: list[dict] | None = None) -> dict:
     """apply=False: fetch + match (Haiku included, within limit), write nothing."""
-    stores = stores or tray.STORES
-    catalogs = await asyncio.gather(*(tray.fetch_catalog(st["host"]) for st in stores))
+    stores = stores or registry.STORES
+    catalogs = await asyncio.gather(*(registry.fetch_catalog(st) for st in stores))
     eans, lookups, titles = await _load_state()
+    by_title = title_verdicts(lookups.values())
 
     resolved: dict[str, tuple[int | None, str]] = {}  # lookup key -> (game id or None=skip, matched_by)
     pending: dict[str, tuple[dict, str, int]] = {}  # key -> (offer, host, #stores)
-    stats = {"products": 0, "by_ean": 0, "by_cache": 0, "by_title": 0, "pending": 0}
+    stats = {"products": 0, "by_ean": 0, "by_cache": 0, "by_title_cache": 0, "by_title": 0, "pending": 0}
 
     for st, cat in zip(stores, catalogs):
         for o in cat or []:
             stats["products"] += 1
-            key = lookup_key(o, st["host"])
+            key = lookup_key(o, st["host"], st["platform"])
             if key in resolved or key in pending:
                 if key in pending:
                     offer, host, n = pending[key]
@@ -187,6 +211,7 @@ async def sync(match_budget_s: float = 600, match_limit: int | None = None,
             ean = normalize_ean(o.get("ean"))
             row = lookups.get(key)
             ids = titles.get(norm_title(o["name"]), set())
+            verdict = None if ean or row else by_title.get(norm_title(o["name"]))
             if ean and ean in eans:
                 resolved[key] = (eans[ean], "ean")
                 stats["by_ean"] += 1
@@ -194,6 +219,9 @@ async def sync(match_budget_s: float = 600, match_limit: int | None = None,
                 gid = None if row.status == "conflict" else row.game_id
                 resolved[key] = (gid, "manual" if row.detail == "manual" else "haiku")
                 stats["by_cache"] += 1
+            elif verdict:
+                resolved[key] = (verdict[1] if verdict[0] == "matched" else None, "haiku")
+                stats["by_title_cache"] += 1
             elif len(ids) == 1:
                 resolved[key] = (next(iter(ids)), "title")
                 stats["by_title"] += 1
@@ -221,7 +249,7 @@ async def sync(match_budget_s: float = 600, match_limit: int | None = None,
             haiku["tried"] += 1
             haiku[status] += 1
             resolved[key] = (game_id, "haiku")
-            logger.info("Tray %s %r -> %s (%s)", host, offer["name"], status, detail)
+            logger.info("Store %s %r -> %s (%s)", host, offer["name"], status, detail)
 
     saved = {}
     for st, cat in zip(stores, catalogs):
@@ -229,12 +257,12 @@ async def sync(match_budget_s: float = 600, match_limit: int | None = None,
             saved[st["name"]] = "fetch failed"
             continue
         matched = [(resolved[k][0], {**o, "matched_by": resolved[k][1]}) for o in cat
-                   if (k := lookup_key(o, st["host"])) in resolved and resolved[k][0]]
+                   if (k := lookup_key(o, st["host"], st["platform"])) in resolved and resolved[k][0]]
         best = pick_offers(matched)
         saved[st["name"]] = await _save_store(st["name"], st["host"], best) if apply else {"would_save": len(best)}
 
     result = {**stats, "haiku": haiku, "stores": saved}
-    logger.info("Tray sync: %s", result)
+    logger.info("Store sync: %s", result)
     return result
 
 
@@ -251,12 +279,12 @@ async def review(statuses: tuple[str, ...] = ("conflict", "no_match", "not_game"
 
 async def list_matches(store: str | None = None, by: str | None = None) -> list[tuple]:
     """(store, matched_by, product name, game title, ludopedia id, price, in stock, key)
-    for every Tray listing; key feeds --link/--ignore."""
+    for every catalog-synced listing; key feeds --link/--ignore."""
     from src.models import Store
     q = (select(Store.name, Store.base_url, Listing.matched_by, Listing.store_product_name, Game.title,
                 Game.ludopedia_id, Listing.price_brl, Listing.in_stock, Listing.ean, Listing.store_product_id)
          .join(Listing, Listing.store_id == Store.id).join(Game, Game.ludopedia_id == Listing.game_id)
-         .where(Store.name.in_(tray.STORE_NAMES)).order_by(Store.name, Listing.store_product_name))
+         .where(Store.name.in_(registry.STORE_NAMES)).order_by(Store.name, Listing.store_product_name))
     if store:
         q = q.where(Store.name.ilike(store))
     if by:
@@ -266,7 +294,7 @@ async def list_matches(store: str | None = None, by: str | None = None) -> list[
     out = []
     for name, base, mb, pname, title, gid, price, stock, ean, pid in rows:
         host = base.removeprefix("https://")
-        key = f"ean:{ean}" if ean else f"tray:{host}:{pid}"
+        key = f"ean:{ean}" if ean else f"{registry.PLATFORM_BY_NAME.get(name, 'tray')}:{host}:{pid}"
         out.append((name, mb, pname, title, gid, price, stock, key))
     return out
 
