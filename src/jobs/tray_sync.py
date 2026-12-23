@@ -388,19 +388,25 @@ async def mark_accessory(key: str, ludopedia_url: str) -> Game | None:
     return game
 
 
-async def ignore(key: str) -> None:
-    """Mark a product as not a game (also blocks a wrong title/EAN match)."""
+async def _drop_ean_link(key: str) -> None:
     if key.startswith("ean:"):
         async with AsyncSessionLocal() as s:
             row = await s.get(GameEan, key[4:])
             if row:
                 await s.delete(row)
                 await s.commit()
+
+
+async def ignore(key: str) -> None:
+    """Mark a product as not a game (also blocks a wrong title/EAN match)."""
+    await _drop_ean_link(key)
     await _set_status(key, "not_game", None)
 
 
 async def retry(key: str) -> None:
-    """Forget the lookup: Haiku tries the product again next run."""
+    """Forget the lookup (and its EAN link, else the EAN re-links it): Haiku tries
+    the product again next run."""
+    await _drop_ean_link(key)
     async with AsyncSessionLocal() as s:
         row = await s.get(ProductLookup, key)
         if row:
