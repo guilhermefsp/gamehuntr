@@ -10,7 +10,7 @@ from datetime import datetime
 
 from sqlalchemy import select, update
 
-from src import asin_matcher, services
+from src import asin_matcher, catalog
 from src.database import AsyncSessionLocal
 from src.models import Game
 from src.names import norm as _norm
@@ -93,7 +93,7 @@ async def enrich(game: Game, apply: bool = True) -> dict:
     if base:
         base_id = base["id_jogo"]
         if base_id != game.ludopedia_id and "_type" in base:  # Ludopedia search row: ensure in games
-            await services._get_or_create_game_from_search(base, count_search=False)
+            await catalog.get_or_create_game_from_search(base, count_search=False)
     now = datetime.utcnow()
     values = dict(original_title=orig, is_expansion=is_exp, bgg_type=bgg_type,
                   base_game_id=base_id if base_id != game.ludopedia_id else None,

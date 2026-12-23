@@ -87,8 +87,8 @@ def _match(monkeypatch, verdicts):
 
     monkeypatch.setattr(store_sync, "_load_state", state)
     monkeypatch.setattr(store_sync, "_load_snapshot", snapshot)
-    monkeypatch.setattr(store_sync, "_haiku_match", haiku)
-    monkeypatch.setattr(store_sync, "_save_lookup", save_lookup)
+    monkeypatch.setattr(store_sync, "haiku_match", haiku)
+    monkeypatch.setattr(store_sync, "save_lookup", save_lookup)
     monkeypatch.setattr(store_sync, "_save_store", save_store)
     monkeypatch.setattr(store_sync.asin_matcher, "is_available", lambda: True)
     return asyncio.run(store_sync.match(apply=True)), saved

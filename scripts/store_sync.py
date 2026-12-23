@@ -6,29 +6,29 @@ import json
 import logging
 import os
 
-from src.jobs import store_sync
+from src.jobs import store_review, store_sync
 from src.scrapers import stores as registry
 
 
 async def manual(a) -> None:
     if a.review:
-        for r in await store_sync.review():
+        for r in await store_review.review():
             pick = f" -> haiku: {r.game_id}" if r.status == "conflict" else ""
             print(f"{r.status:9} {r.key:40} {(r.title or '')[:60]:60} {r.detail or ''}{pick}")
     elif a.matches:
-        for st, mb, pname, title, gid, price, stock, key in await store_sync.list_matches(a.store, a.by):
+        for st, mb, pname, title, gid, price, stock, key in await store_review.list_matches(a.store, a.by):
             flag = "" if stock else " (esgotado)"
             print(f"{st[:12]:12} {mb or '?':7} {(pname or '?')[:50]:50} -> {title[:40]:40} R$ {price}{flag}  {key}")
     elif a.recheck_errors:
-        print(await store_sync.recheck_errors())
+        print(await store_review.recheck_errors())
     elif a.link:
-        g = await store_sync.link_manually(*a.link)
+        g = await store_review.link_manually(*a.link)
         print(f"linked {a.link[0]} -> {g.title} ({g.ludopedia_id})" if g else "game not found")
     elif a.ignore:
-        await store_sync.ignore(a.ignore)
+        await store_review.ignore(a.ignore)
         print(f"ignored {a.ignore}")
     elif a.retry:
-        await store_sync.retry(a.retry)
+        await store_review.retry(a.retry)
         print(f"will retry {a.retry}")
 
 

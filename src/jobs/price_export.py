@@ -5,7 +5,7 @@ from datetime import date
 
 from sqlalchemy import select
 
-from src import services
+from src import catalog, services
 from src.database import AsyncSessionLocal
 from src.models import Game
 from src.scrapers import amazon, fetch, ludopedia_ranking
@@ -31,7 +31,7 @@ async def _get_tracked_games() -> list[Game]:
 async def _ensure_top_ludopedia_games(limit: int) -> list[Game]:
     """Ludopedia's own top-N ranking = which games to track (real Ludopedia listings,
     unlike the old BGG-CSV seed). Creates Game rows for new entries in one session.
-    BGG metadata is attached later, best-effort, via services.enrich_bgg."""
+    BGG metadata is attached later, best-effort, via catalog.enrich_bgg."""
     pages = (limit + ROWS_PER_PAGE - 1) // ROWS_PER_PAGE
     ranking = (await ludopedia_ranking.get_ranking(pages=pages))[:limit]
     ids = [e["ludopedia_id"] for e in ranking]
@@ -87,8 +87,8 @@ def order_games(tracked: list[Game], top: list[Game], day: date) -> list[Game]:
 async def _refresh_one(game: Game) -> None:
     try:
         if not game.ludopedia_link or not game.ludopedia_link.startswith("https://"):
-            game = await services.backfill_link(game)
-        game = await services.enrich_bgg(game)
+            game = await catalog.backfill_link(game)
+        game = await catalog.enrich_bgg(game)
         await services.fetch_c2c_data(game)
         # Without the Creators API, Amazon prices come from the one wishlist sync at
         # the start of the run, not a per-game lookup.

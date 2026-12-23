@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from src.services import offer_changed
+from src.prices import offer_changed
 
 
 def test_same_price_and_stock_unchanged():

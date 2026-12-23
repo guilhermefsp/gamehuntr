@@ -230,6 +230,8 @@ def _format_price_message(result: dict) -> str:
             suffix = f" ({where})"
         else:
             suffix = ""
+        if result.get("lowest_ever_used") and "Usado" not in suffix:
+            suffix += " (usado)"
         lines.append(f"📉 Menor histórico: R$ {result['lowest_ever']:.2f}{suffix}")
     else:
         lines.append("📉 Menor histórico: primeiro registro")
