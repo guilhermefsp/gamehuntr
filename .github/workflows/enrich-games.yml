@@ -1,0 +1,47 @@
+name: Enrich Games
+
+# New games (enriched_at null): Ludopedia original name/type, strict BGG link + rating,
+# base game of expansions/accessories (src/jobs/enrich_games.py). Before the 06:00 export;
+# off the tray-sync slots (Ludopedia bans bursts).
+on:
+  schedule:
+    - cron: "0 4 * * *" # 04:00 UTC daily
+  workflow_dispatch:
+    inputs:
+      budget_min:
+        description: "Stop starting new games after N minutes (job timeout 60)"
+        default: "45"
+
+concurrency:
+  group: enrich-games
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  enrich:
+    runs-on: ubuntu-24.04 # Playwright 1.60 unsupported on 26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: uv sync
+
+      # Ludopedia game page ("Expansão de") may need the headless-browser fetch tier.
+      - name: Install Playwright browser
+        run: uv run playwright install --with-deps chromium
+
+      - name: Enrich games
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }} # required by Settings
+          LUDOPEDIA_ACCESS_TOKEN: ${{ secrets.LUDOPEDIA_ACCESS_TOKEN }}
+          BGG_API_TOKEN: ${{ secrets.BGG_API_TOKEN }}
+        run: uv run python -m scripts.enrich_games --apply --budget-min "${{ github.event.inputs.budget_min || '45' }}"
