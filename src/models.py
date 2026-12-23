@@ -114,6 +114,18 @@ class StoreOffer(Base):
     url: Mapped[str] = mapped_column(String(1024))
     fetched_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
+    @staticmethod
+    def row(store: str, offer: dict, fetched_at: datetime) -> dict:
+        """Insert values for a scraper offer (src.scrapers.tray/nuvemshop)."""
+        return {"store": store, "product_id": offer["id"], "name": offer["name"][:512],
+                "brand": (offer.get("brand") or "")[:128] or None, "ean": offer.get("ean"),
+                "price_brl": offer["price_brl"], "in_stock": offer["in_stock"],
+                "url": offer["url"][:1024], "fetched_at": fetched_at}
+
+    def to_offer(self) -> dict:
+        return {"id": self.product_id, "name": self.name, "brand": self.brand, "ean": self.ean,
+                "price_brl": float(self.price_brl), "in_stock": self.in_stock, "url": self.url}
+
 
 class Store(Base):
     __tablename__ = "stores"

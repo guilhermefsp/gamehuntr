@@ -4,7 +4,7 @@ name: Haiku Match (store products)
 # new matches. Hourly fallback; store-sync dispatches it after each fetch. Exits fast when nothing is left.
 on:
   schedule:
-    - cron: "15 * * * *"
+    - cron: "15 * * * *" # hourly
   workflow_dispatch:
     inputs:
       budget_min:

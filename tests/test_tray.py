@@ -72,7 +72,8 @@ def test_ean_outliers():
              {"id": 4, "ean": "0000000000024", "name": "Kingdomino Origins"}],
             [{"id": 1, "ean": e1, "name": "Captain Flip"},
              {"id": 4, "ean": "0000000000024", "name": "Kingdomino Origins - Aberto/Usado"}]]
-    out = ean_outliers(sts, cats)
+    from src.jobs.store_sync import StoreCatalog
+    out = ean_outliers([StoreCatalog(st, c) for st, c in zip(sts, cats)])
     assert out == {("b", 1), ("a", 3), ("b", 3)}
     assert lookup_key({"ean": e1, "id": 1}, "b", "tray", out) == "tray:b:1"
     assert lookup_key({"ean": e1, "id": 1}, "a", "tray", out) == "ean:0" + e1
