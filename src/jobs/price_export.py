@@ -113,7 +113,7 @@ async def run_export(
     wishlist = await services.sync_wishlist_prices()
     logger.info("Wishlist sync: %s", wishlist)
 
-    # Tray stores: own workflow, .github/workflows/tray-sync.yml (every 6h)
+    # Tray stores: own workflow, .github/workflows/store-sync.yml (every 6h) + haiku-match.yml
 
     tracked = await _get_tracked_games()
     top = await _ensure_top_ludopedia_games(ludopedia_top_n)

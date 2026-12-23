@@ -16,7 +16,7 @@ from sqlalchemy import text
 
 from src import asin_matcher as am
 from src.database import AsyncSessionLocal
-from src.jobs import tray_sync
+from src.jobs import store_sync
 
 KEY_MATCH = """case when :k like 'ean:%' then l.ean = substr(:k, 5)
     else l.store_id = (select id from stores where base_url = 'https://' || split_part(:k, ':', 2))
@@ -87,7 +87,7 @@ def setup_html() -> str:
                    for n, f in am.Pick.model_fields.items())
     steps = "".join(f"<li>{html.escape(p)}</li>" for p in PIPELINE)
     return (f"<p>Modelo <b>{am.MODEL}</b>, effort low, até {am.MAX_CANDIDATES} candidatos. "
-            f"Só aceita pick com confidence=high. Preço mínimo R$ {tray_sync.MIN_PRICE}.</p>"
+            f"Só aceita pick com confidence=high. Preço mínimo R$ {store_sync.MIN_PRICE}.</p>"
             f"<h3>Pipeline</h3><ol>{steps}</ol>"
             f"<h3>1. Extração</h3>{pre(am._EXTRACT_SYSTEM)}<ul>{fields}</ul>"
             f"<h3>2. Escolha (jogo)</h3>{pre(am._PICK_SYSTEM)}"
@@ -116,14 +116,14 @@ async def apply(path: Path) -> None:
     for c in json.loads(path.read_text()):
         k, act = c["key"], c["action"]
         if act in ("link", "accessory"):
-            g = await (tray_sync.link_manually if act == "link" else tray_sync.mark_accessory)(k, c["url"])
+            g = await (store_sync.link_manually if act == "link" else store_sync.mark_accessory)(k, c["url"])
             if not g:
                 print(f"link   {k}: JOGO NÃO ENCONTRADO")
                 continue
             msg = f"-> {g.title}"
             n = await _drop_listings(k, g.ludopedia_id if act == "link" else None)
         else:
-            await (tray_sync.ignore if act == "ignore" else tray_sync.retry)(k)
+            await (store_sync.ignore if act == "ignore" else store_sync.retry)(k)
             msg, n = "", await _drop_listings(k, None)
         print(f"{act:6} {k} {msg} ({n} anúncios removidos)")
 

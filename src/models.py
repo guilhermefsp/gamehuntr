@@ -85,7 +85,7 @@ class AsinLookup(Base):
 
 
 class ProductLookup(Base):
-    """Matcher attempts for store products (src.jobs.tray_sync). key = "ean:<gtin14>"
+    """Matcher attempts for store products (src.jobs.store_sync). key = "ean:<gtin14>"
     (one try per barcode, shared by all stores) or "tray:<host>:<id>" (no EAN).
     Same statuses as AsinLookup."""
     __tablename__ = "product_lookups"
@@ -97,6 +97,22 @@ class ProductLookup(Base):
     detail: Mapped[str | None] = mapped_column(String(256), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     attempted_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class StoreOffer(Base):
+    """Last complete catalog of each synced store (store_sync.fetch); store_sync.match
+    runs Haiku on the unresolved ones and lists them without refetching."""
+    __tablename__ = "store_offers"
+
+    store: Mapped[str] = mapped_column(String(128), primary_key=True)
+    product_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(512))
+    brand: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    ean: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    price_brl: Mapped[float] = mapped_column(Numeric(10, 2))
+    in_stock: Mapped[bool] = mapped_column(Boolean)
+    url: Mapped[str] = mapped_column(String(1024))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class Store(Base):

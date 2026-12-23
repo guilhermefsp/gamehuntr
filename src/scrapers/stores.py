@@ -1,4 +1,4 @@
-"""Registry of catalog-synced stores (src.jobs.tray_sync): platform module per store.
+"""Registry of catalog-synced stores (src.jobs.store_sync): platform module per store.
 Each platform module has STORES and fetch_catalog(host) -> offers | None."""
 from src.scrapers import nuvemshop, tray
 

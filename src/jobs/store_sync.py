@@ -1,8 +1,9 @@
-"""Store catalog sync (Tray + Nuvemshop, src.scrapers.stores): fetch each store's
-catalog, match products to games, save prices in bulk (one transaction per store).
+"""Store catalog sync (Tray + Nuvemshop, src.scrapers.stores), two jobs:
+  fetch(): fetch each store's catalog, save it (store_offers), list what matches 1-3.
+  match(): Haiku (4) on the saved catalogs' leftovers, then list the new matches.
 
 Matching, cheapest first:
-  1. EAN already in game_eans (any source: Amazon, earlier Tray matches)
+  1. EAN already in game_eans (any source: Amazon, earlier store matches)
   2. product_lookups cache (one try per EAN, or per store item without EAN);
      no EAN: also a cached verdict for the same normalized product title (other store)
   3. exact normalized title == exactly one known Game.title
@@ -18,21 +19,22 @@ import logging
 import re
 import time
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 
-from sqlalchemy import select
+from sqlalchemy import delete, insert, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src import asin_matcher, services
 from src.database import AsyncSessionLocal
 from src.ean import normalize_ean
-from src.models import Game, GameEan, Listing, PriceHistory, ProductLookup
+from src.models import Game, GameEan, Listing, PriceHistory, ProductLookup, StoreOffer
 from src.scrapers import stores as registry
 
 logger = logging.getLogger(__name__)
 
 RETRY_STATUSES = {"error"}
+RETRY_AFTER = timedelta(hours=6)  # match() runs hourly; errors retried at most this often
 MIN_PRICE = 1.0
 USED_RE = re.compile(r"\b(semi-?novo|usad[oa]|avariad[oa]|bazar|open ?box|caixa danificada)\b", re.I)  # = migration 0008
 _NAME_STOP = {"de", "do", "da", "dos", "das", "e", "o", "a", "the", "of", "jogo", "tabuleiro",
@@ -169,8 +171,8 @@ async def _owner_detail(ean: str) -> str:
 
 
 async def recheck_errors() -> dict:
-    """Re-run Haiku on lookups stuck in 'error' now, instead of waiting for the daily
-    run. EAN conflicts become 'conflict'."""
+    """Re-run Haiku on lookups stuck in 'error' now, instead of waiting for the next
+    match(). EAN conflicts become 'conflict'."""
     async with AsyncSessionLocal() as s:
         rows = list((await s.execute(select(ProductLookup).where(ProductLookup.status == "error"))).scalars())
     counts: dict[str, int] = {}
@@ -195,6 +197,8 @@ async def _save_store(store_name: str, host: str, best: dict[tuple[int, str | No
     go out of stock."""
     counts = {"new": 0, "changed": 0, "gone": 0}
     async with AsyncSessionLocal() as s:
+        # fetch() and match() run as separate jobs: one writer per store at a time.
+        await s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"store_sync:{store_name}"})
         store = await services._get_or_create_store(s, store_name, f"https://{host}")
         existing = {
             (l.game_id, l.ean, l.used): l for l in (await s.execute(
@@ -239,18 +243,58 @@ async def _save_store(store_name: str, host: str, best: dict[tuple[int, str | No
     return counts
 
 
-async def sync(match_budget_s: float = 600, match_limit: int | None = None,
-               apply: bool = True, stores: list[dict] | None = None) -> dict:
-    """apply=False: fetch + match (Haiku included, within limit), write nothing."""
-    stores = stores or registry.STORES
-    catalogs = await asyncio.gather(*(registry.fetch_catalog(st) for st in stores))
-    catalogs = [None if c is None else [o for o in c if o["price_brl"] >= MIN_PRICE] for c in catalogs]
+SNAPSHOT_MAX_AGE_H = 12  # match() skips stores whose last catalog is older (fetch failing)
+
+
+def snapshot_catalogs(stores: list[dict], rows, now: datetime) -> list[list[dict] | None]:
+    """store_offers rows -> catalogs aligned with stores (None: no recent catalog)."""
+    by_store: dict[str, list] = {}
+    for r in rows:
+        by_store.setdefault(r.store, []).append(r)
+    out = []
+    for st in stores:
+        rs = by_store.get(st["name"])
+        if not rs or (now - max(r.fetched_at for r in rs)).total_seconds() > SNAPSHOT_MAX_AGE_H * 3600:
+            out.append(None)
+            continue
+        out.append([{"id": r.product_id, "name": r.name, "brand": r.brand, "ean": r.ean,
+                     "price_brl": float(r.price_brl), "in_stock": r.in_stock, "url": r.url} for r in rs])
+    return out
+
+
+async def _save_snapshot(stores: list[dict], catalogs: list[list[dict] | None]) -> None:
+    now = datetime.utcnow()
+    async with AsyncSessionLocal() as s:
+        for st, cat in zip(stores, catalogs):
+            if cat is None:
+                continue  # fetch failed: keep the last catalog (match() drops it once stale)
+            await s.execute(delete(StoreOffer).where(StoreOffer.store == st["name"]))
+            rows = {o["id"]: {"store": st["name"], "product_id": o["id"], "name": o["name"][:512],
+                              "brand": (o.get("brand") or None) and o["brand"][:128], "ean": o.get("ean"),
+                              "price_brl": o["price_brl"], "in_stock": o["in_stock"],
+                              "url": o["url"][:1024], "fetched_at": now} for o in cat}
+            if rows:
+                await s.execute(insert(StoreOffer), list(rows.values()))
+        await s.commit()
+
+
+async def _load_snapshot(stores: list[dict]) -> list[list[dict] | None]:
+    async with AsyncSessionLocal() as s:
+        rows = (await s.execute(select(StoreOffer).where(
+            StoreOffer.store.in_([st["name"] for st in stores])))).scalars().all()
+    return snapshot_catalogs(stores, rows, datetime.utcnow())
+
+
+async def _resolve(stores, catalogs, apply: bool):
+    """Match without Haiku. -> (outliers, resolved, pending, stats);
+    resolved: lookup key -> (game id or None=skip, matched_by); pending: key -> (offer, host, #stores)."""
     outliers = ean_outliers(stores, catalogs)
     eans, lookups, titles = await _load_state()
     by_title = title_verdicts(lookups.values())
+    now = datetime.utcnow()
 
-    resolved: dict[str, tuple[int | None, str]] = {}  # lookup key -> (game id or None=skip, matched_by)
-    pending: dict[str, tuple[dict, str, int]] = {}  # key -> (offer, host, #stores)
+    resolved: dict[str, tuple[int | None, str]] = {}
+    pending: dict[str, tuple[dict, str, int]] = {}
     stats = {"products": 0, "ean_outliers": len(outliers), "by_ean": 0, "by_cache": 0, "by_title_cache": 0, "by_title": 0, "pending": 0}
 
     for st, cat in zip(stores, catalogs):
@@ -269,6 +313,8 @@ async def sync(match_budget_s: float = 600, match_limit: int | None = None,
             if ean and ean in eans:
                 resolved[key] = (eans[ean], "ean")
                 stats["by_ean"] += 1
+            elif row and row.status in RETRY_STATUSES and now - row.attempted_at < RETRY_AFTER:
+                resolved[key] = (None, "haiku")  # error: wait before trying again
             elif row and row.status not in RETRY_STATUSES:
                 gid = row.game_id if row.status == "matched" else None
                 resolved[key] = (gid, "manual" if row.detail == "manual" else "haiku")
@@ -284,6 +330,43 @@ async def sync(match_budget_s: float = 600, match_limit: int | None = None,
             else:
                 pending[key] = (o, st["host"], 1)
     stats["pending"] = len(pending)
+    return outliers, resolved, pending, stats
+
+
+async def _publish(stores, catalogs, resolved, outliers, apply: bool) -> dict:
+    saved = {}
+    for st, cat in zip(stores, catalogs):
+        if cat is None:
+            saved[st["name"]] = "no catalog"
+            continue
+        matched = [(resolved[k][0], {**o, "matched_by": resolved[k][1]}) for o in cat
+                   if (k := lookup_key(o, st["host"], st["platform"], outliers)) in resolved and resolved[k][0]]
+        best = pick_offers(matched)
+        saved[st["name"]] = await _save_store(st["name"], st["host"], best) if apply else {"would_save": len(best)}
+    return saved
+
+
+async def fetch(apply: bool = True, stores: list[dict] | None = None) -> dict:
+    """Fetch catalogs, save them (store_offers), list what matches without Haiku.
+    stats["pending"] = products left for match()."""
+    stores = stores or registry.STORES
+    catalogs = await asyncio.gather(*(registry.fetch_catalog(st) for st in stores))
+    catalogs = [None if c is None else [o for o in c if o["price_brl"] >= MIN_PRICE] for c in catalogs]
+    if apply:
+        await _save_snapshot(stores, catalogs)
+    outliers, resolved, pending, stats = await _resolve(stores, catalogs, apply)
+    result = {**stats, "stores": await _publish(stores, catalogs, resolved, outliers, apply)}
+    logger.info("Store fetch: %s", result)
+    return result
+
+
+async def match(match_budget_s: float = 600, match_limit: int | None = None,
+                apply: bool = True, stores: list[dict] | None = None) -> dict:
+    """Haiku on the saved catalogs' unresolved products, then list the new matches.
+    apply=False: print Haiku's picks, write nothing."""
+    stores = stores or registry.STORES
+    catalogs = await _load_snapshot(stores)
+    _, _, pending, stats = await _resolve(stores, catalogs, apply)
 
     haiku = {"tried": 0, "matched": 0, "accessory": 0, "no_match": 0, "not_game": 0, "error": 0}
     if asin_matcher.is_available() and pending:
@@ -295,34 +378,27 @@ async def sync(match_budget_s: float = 600, match_limit: int | None = None,
             if apply:
                 status, game_id, detail = await _haiku_match(offer, host, link_ean=key.startswith("ean:"))
                 await _save_lookup(key, offer["name"], status, game_id, detail)
-                if status == "accessory":
-                    game_id = None  # kept in product_lookups, not listed
             else:
                 r = await asin_matcher.match(offer["name"], source="Store")
                 status, detail = r["status"], r["detail"]
-                game_id = r["candidate"]["id_jogo"] if r["candidate"] and status == "matched" else None
                 print(f"{status:9} {offer['name'][:60]:60} -> {r['candidate']['nm_jogo'] if r['candidate'] else '-'}")
             haiku["tried"] += 1
             haiku[status] += 1
-            resolved[key] = (game_id, "haiku")
             logger.info("Store %s %r -> %s (%s)", host, offer["name"], status, detail)
 
     saved = {}
-    for st, cat in zip(stores, catalogs):
-        if cat is None:
-            saved[st["name"]] = "fetch failed"
-            continue
-        matched = [(resolved[k][0], {**o, "matched_by": resolved[k][1]}) for o in cat
-                   if (k := lookup_key(o, st["host"], st["platform"], outliers)) in resolved and resolved[k][0]]
-        best = pick_offers(matched)
-        saved[st["name"]] = await _save_store(st["name"], st["host"], best) if apply else {"would_save": len(best)}
+    if apply and haiku["matched"]:
+        # Reload: a fetch() may have saved newer catalogs meanwhile.
+        catalogs = await _load_snapshot(stores)
+        outliers, resolved, _, _ = await _resolve(stores, catalogs, apply)
+        saved = await _publish(stores, catalogs, resolved, outliers, apply)
 
-    result = {**stats, "haiku": haiku, "stores": saved}
-    logger.info("Store sync: %s", result)
+    result = {"pending": stats["pending"], "left": stats["pending"] - haiku["tried"], "haiku": haiku, "stores": saved}
+    logger.info("Store match: %s", result)
     return result
 
 
-# --- Manual review (scripts.tray_sync --review / --link / --ignore / --retry) ---
+# --- Manual review (scripts.store_sync --review / --link / --ignore / --retry) ---
 # A lookup row beats the title match, so these also fix wrong title matches.
 
 async def review(statuses: tuple[str, ...] = ("conflict", "no_match", "not_game", "error")) -> list[ProductLookup]:
@@ -405,7 +481,7 @@ async def ignore(key: str) -> None:
 
 async def retry(key: str) -> None:
     """Forget the lookup (and its EAN link, else the EAN re-links it): Haiku tries
-    the product again next run."""
+    the product again next match()."""
     await _drop_ean_link(key)
     async with AsyncSessionLocal() as s:
         row = await s.get(ProductLookup, key)

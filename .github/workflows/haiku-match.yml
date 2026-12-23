@@ -1,0 +1,42 @@
+name: Haiku Match (store products)
+
+# Haiku on store products the last fetch (store-sync.yml) could not match; lists the
+# new matches. Hourly fallback; store-sync dispatches it after each fetch. Exits fast when nothing is left.
+on:
+  schedule:
+    - cron: "15 * * * *"
+  workflow_dispatch:
+    inputs:
+      budget_min:
+        description: "Haiku time budget, minutes (job timeout 60)"
+        default: "45"
+
+concurrency:
+  group: haiku-match
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  match:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Match
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }} # required by Settings
+          LUDOPEDIA_ACCESS_TOKEN: ${{ secrets.LUDOPEDIA_ACCESS_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: uv run python -m scripts.store_sync match --apply --budget-min "${{ github.event.inputs.budget_min || '45' }}"

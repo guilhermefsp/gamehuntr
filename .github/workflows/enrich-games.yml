@@ -2,7 +2,7 @@ name: Enrich Games
 
 # New games (enriched_at null): Ludopedia original name/type, strict BGG link + rating,
 # base game of expansions/accessories (src/jobs/enrich_games.py). Before the 06:00 export;
-# off the tray-sync slots (Ludopedia bans bursts).
+# off the store-sync slots (Ludopedia bans bursts).
 on:
   schedule:
     - cron: "0 4 * * *" # 04:00 UTC daily

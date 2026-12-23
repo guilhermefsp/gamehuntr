@@ -1,4 +1,4 @@
-from src.jobs.tray_sync import lookup_key, norm_title, pick_offers
+from src.jobs.store_sync import lookup_key, norm_title, pick_offers
 from src.scrapers.tray import parse_product
 
 H = "www.playeasy.com.br"
@@ -50,7 +50,7 @@ def test_pick_offers_in_stock_then_cheapest():
 
 
 def test_set_product():
-    from src.jobs.tray_sync import _set_product
+    from src.jobs.store_sync import _set_product
     from src.models import Listing
     l = Listing()
     _set_product(l, {"id": "243", "name": "Azul", "matched_by": "title"})
@@ -62,7 +62,7 @@ def test_set_product():
 
 
 def test_ean_outliers():
-    from src.jobs.tray_sync import ean_outliers, lookup_key
+    from src.jobs.store_sync import ean_outliers, lookup_key
     e1, e2, e3 = "7898572673202", "7898733570180", "0000000000017"
     sts = [{"host": "a"}, {"host": "b"}, {"host": "c"}]
     cats = [[{"id": 1, "ean": e1, "name": "Captain Flip"}, {"id": 2, "ean": e2, "name": "Red7"},

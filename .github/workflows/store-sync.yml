@@ -1,26 +1,24 @@
 name: Store Sync (Tray + Nuvemshop)
 
-# Tray + Nuvemshop catalogs (src.scrapers.stores) + Haiku matching, apart from the daily export so it can run longer and more often.
+# Fetch catalogs (src.scrapers.stores), save them + list known matches. No Haiku:
+# leftovers go to haiku-match.yml, dispatched here when there are any.
 on:
   schedule:
     - cron: "30 */6 * * *" # every 6h
   workflow_dispatch:
-    inputs:
-      budget_min:
-        description: "Haiku matching budget, minutes (job timeout 90)"
-        default: "60"
 
 concurrency:
-  group: tray-sync
+  group: store-sync
   cancel-in-progress: false
 
 permissions:
   contents: read
+  actions: write # dispatch haiku-match
 
 jobs:
   sync:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -32,10 +30,16 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Sync stores
+      - name: Fetch stores
+        id: fetch
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }} # required by Settings
           LUDOPEDIA_ACCESS_TOKEN: ${{ secrets.LUDOPEDIA_ACCESS_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: uv run python -m scripts.tray_sync --apply --budget-min "${{ github.event.inputs.budget_min || '60' }}"
+        run: uv run python -m scripts.store_sync fetch --apply
+
+      - name: Dispatch Haiku matching
+        if: steps.fetch.outputs.pending != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run haiku-match.yml --repo "${{ github.repository }}"

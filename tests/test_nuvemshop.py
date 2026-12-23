@@ -1,7 +1,7 @@
 import json
 from types import SimpleNamespace as NS
 
-from src.jobs.tray_sync import lookup_key, title_verdicts
+from src.jobs.store_sync import lookup_key, title_verdicts
 from src.scrapers.nuvemshop import parse_page
 from src.scrapers.stores import PLATFORM_BY_NAME, STORES
 
