@@ -87,6 +87,18 @@ async def product_links(s) -> dict[str, list[dict]]:
     return links
 
 
+STORE_BY_HOST = {st["host"]: st["name"] for st in registry.STORES}
+
+
+def origins(key: str, pages: list[dict], listed: list[dict]) -> list[str]:
+    """Stores the product comes from: its pages, its listings, else the key's host."""
+    names = {p["s"] for p in pages} | {o["s"] for o in listed}
+    if not key.startswith("ean:"):
+        host = key.split(":")[1]
+        names.add(STORE_BY_HOST.get(host, host))
+    return sorted(names)
+
+
 async def rows() -> list[dict]:
     async with AsyncSessionLocal() as s:
         res = (await s.execute(SQL)).all()
@@ -94,7 +106,7 @@ async def rows() -> list[dict]:
     return [{"k": k, "t": t, "st": st, "gid": gid, "g": g, "gl": gl, "d": d, "n": n,
              "at": at.strftime("%Y-%m-%d %H:%M") if at else "", "x": x, "b": b, "go": go,
              "bt": bt, "bs": bs, "w": warnings(st, t, g, bt, bc), "o": o or [],
-             "pl": links.get(k, [])}
+             "pl": links.get(k, []), "src": origins(k, links.get(k, []), o or [])}
             for k, t, st, gid, g, gl, d, n, at, x, b, go, bt, bs, bc, o in res]
 
 
@@ -165,7 +177,7 @@ tr.ok{opacity:.45}tr.fix{background:#fff4d6}.k{color:#999;font-size:11px}.warn{c
 <header><b>Revisão Haiku</b> <span class="small">gerado __GEN__</span> &nbsp;
 <span id="chips"></span>
 <input id="q" placeholder="buscar título/jogo/motivo" size="28">
-<select id="src"><option value="">todas origens</option></select>
+<select id="src"><option value="">todas as lojas</option><option value="-">sem loja</option></select>
 <label><input type="checkbox" id="hideok" checked> ocultar revisados</label>
 <label><input type="checkbox" id="manual"> incluir manuais</label>
 <label><input type="checkbox" id="warn"> só alertas</label>
@@ -180,16 +192,18 @@ tr.ok{opacity:.45}tr.fix{background:#fff4d6}.k{color:#999;font-size:11px}.warn{c
 const D=__DATA__, LS='haiku_review_v1';
 const S=JSON.parse(localStorage[LS]||'{"ok":{},"fix":{}}'); const save=()=>localStorage[LS]=JSON.stringify(S);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
-const src=r=>r.k.startsWith('ean:')?'ean':r.k.split(':')[1];
+
 const sts=[...new Set(D.map(r=>r.st))]; const on=new Set(sts);
-document.getElementById('chips').innerHTML=sts.map(s=>`<label class="chip"><input type="checkbox" data-s="${s}" checked> <span class="st ${s}">${s} ${D.filter(r=>r.st===s).length}</span></label>`).join('');
-[...new Set(D.map(src))].sort().forEach(h=>document.getElementById('src').insertAdjacentHTML('beforeend',`<option>${esc(h)}</option>`));
+document.getElementById('chips').innerHTML=sts.map(s=>`<label class="chip"><input type="checkbox" data-s="${s}" checked> <span class="st ${s}">${s} <b data-n="${s}"></b></span></label>`).join('');
+[...new Set(D.flatMap(r=>r.src))].sort().forEach(h=>document.getElementById('src').insertAdjacentHTML('beforeend',`<option>${esc(h)}</option>`));
 let LIMIT=300;
 function render(){
   const q=document.getElementById('q').value.toLowerCase(), sv=document.getElementById('src').value,
     hide=document.getElementById('hideok').checked, wo=document.getElementById('warn').checked, man=document.getElementById('manual').checked;
-  const rs=D.filter(r=>on.has(r.st)&&(!sv||src(r)===sv)&&(man||r.d!=='manual')&&(!wo||r.w.length)&&!(hide&&S.ok[r.k])
+  const base=D.filter(r=>(!sv||(sv==='-'?!r.src.length:r.src.includes(sv)))&&(man||r.d!=='manual')&&(!wo||r.w.length)&&!(hide&&S.ok[r.k])
     &&(!q||[r.t,r.g,r.d,r.k].join(' ').toLowerCase().includes(q)));
+  const rs=base.filter(r=>on.has(r.st));
+  sts.forEach(s=>document.querySelector(`[data-n="${s}"]`).textContent=base.filter(r=>r.st===s).length);
   document.getElementById('count').textContent=rs.length+' linhas';
   document.getElementById('tb').innerHTML=rs.slice(0,LIMIT).map(r=>{
     const f=S.fix[r.k], o=r.o.map(x=>`<a href="${esc(x.u)}" target="_blank">${esc(x.s)}</a> R$${x.p}${x.used?' (usado)':''}`).join('<br>');

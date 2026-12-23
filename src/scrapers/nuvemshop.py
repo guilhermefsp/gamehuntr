@@ -20,7 +20,6 @@ STORES = [
     {"name": "Labordo", "host": "www.labordo.com.br"},
     {"name": "LudoStation", "host": "ludostation.com.br"},
     {"name": "Mundo dos Jogos", "host": "www.mundodosjogos.com.br"},
-    {"name": "Toys For Fans", "host": "www.toysforfans.com.br"},
 ]
 STORE_NAMES = {s["name"] for s in STORES}
 

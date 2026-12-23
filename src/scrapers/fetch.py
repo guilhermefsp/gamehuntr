@@ -40,7 +40,7 @@ TRAY_HOSTS = {"acrosstheboard.com.br", "alquimistasdosjogos.com.br", "engenhodej
               "masmorra.com.br", "mosaicoloja.com.br", "placegames.com.br", "playeasy.com.br", "tabulerio.com.br",
               "tavernareal.com"}  # keep in sync with tray.STORES
 NUVEMSHOP_HOSTS = {"caixinhaboardgames.com.br", "labordo.com.br", "ludostation.com.br",
-                   "mundodosjogos.com.br", "toysforfans.com.br"}  # keep in sync with nuvemshop.STORES
+                   "mundodosjogos.com.br"}  # keep in sync with nuvemshop.STORES
 MIN_INTERVAL_S.update({h: 1.0 for h in TRAY_HOSTS | NUVEMSHOP_HOSTS})
 _host_locks: dict[str, asyncio.Lock] = {}
 _host_last: dict[str, float] = {}
