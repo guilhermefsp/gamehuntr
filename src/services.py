@@ -536,6 +536,8 @@ async def _get_or_create_game_from_search(raw: dict, count_search: bool = True) 
         qt_quer=raw.get("qt_quer"),
         ludopedia_link=link or None,
         search_count=1 if count_search else 0,
+        original_title=raw.get("nm_original"),
+        is_expansion={"expansion": True, "base game": False}.get(raw.get("_type")),
     )
     async with AsyncSessionLocal() as session:
         session.add(game)
@@ -621,34 +623,21 @@ async def backfill_link(game: Game) -> Game:
 
 
 async def enrich_bgg(game: Game) -> Game:
-    """Best-effort BGG metadata enrichment. Never raises; caches via bgg_synced_at
-    so we don't re-query BGG (slow, rate-limited) on every single lookup."""
-    if game.bgg_synced_at is not None or not settings.bgg_api_token:
+    """Best-effort BGG rating/weight for an already-linked game. Never raises; caches via
+    bgg_synced_at. Linking (bgg_id) is done by src.jobs.enrich_games (strict match)."""
+    if game.bgg_synced_at is not None or not game.bgg_id or not settings.bgg_api_token:
         return game
     try:
-        bgg_id = game.bgg_id or await bgg.search_game(game.title)
-        details = await bgg.get_game_details(bgg_id) if bgg_id else None
+        details = await bgg.get_game_details(game.bgg_id)
         async with AsyncSessionLocal() as session:
-            result = await session.execute(select(Game).where(Game.ludopedia_id == game.ludopedia_id))
-            g = result.scalar_one_or_none()
+            g = (await session.execute(select(Game).where(Game.ludopedia_id == game.ludopedia_id))).scalar_one_or_none()
             if g:
-                g.bgg_id = bgg_id
                 g.bgg_rating = details["rating"] if details else None
                 g.bgg_weight = details["weight"] if details else None
                 g.bgg_synced_at = datetime.utcnow()
                 await session.commit()
                 await session.refresh(g)
                 return g
-    except IntegrityError:
-        # bgg_id already owned by another Ludopedia game (editions/reprints share
-        # one BGG entry). Mark synced without it so we don't re-query BGG every run.
-        logger.info("BGG id for %s already linked to another game; skipping", game.title)
-        async with AsyncSessionLocal() as session:
-            await session.execute(
-                sa_update(Game).where(Game.ludopedia_id == game.ludopedia_id)
-                .values(bgg_synced_at=datetime.utcnow())
-            )
-            await session.commit()
     except Exception as e:
         logger.warning("BGG enrichment failed for %s: %s", game.title, e)
     return game

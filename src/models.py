@@ -17,6 +17,14 @@ class Game(Base):
     asin: Mapped[str | None] = mapped_column(String(16), nullable=True, unique=True)
     ludopedia_link: Mapped[str | None] = mapped_column(String(512), nullable=True)
     title: Mapped[str] = mapped_column(String(256))
+    original_title: Mapped[str | None] = mapped_column(String(256), nullable=True)  # Ludopedia nm_original
+    # Filled by src.jobs.enrich_games (enriched_at None = not yet).
+    is_expansion: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # Ludopedia tp_jogo
+    base_game_id: Mapped[int | None] = mapped_column(ForeignKey("games.ludopedia_id"), nullable=True)
+    bgg_type: Mapped[str | None] = mapped_column(String(32), nullable=True)  # boardgame|boardgameexpansion|boardgameaccessory
+    base_source: Mapped[str | None] = mapped_column(String(16), nullable=True)  # bgg|ludopedia|name-only
+    base_conflict: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # sources disagree -> review
+    enriched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     thumbnail: Mapped[str | None] = mapped_column(String(512), nullable=True)
     min_players: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_players: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import html
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -28,13 +29,15 @@ DROP_SQL = text(f"""
 
 SQL = text("""
     select pl.key, pl.title, pl.status, pl.game_id, g.title, g.ludopedia_link, pl.detail,
-           pl.attempts, pl.attempted_at, null::boolean, null::text,  -- expansão/base: migração 0009
+           pl.attempts, pl.attempted_at, g.is_expansion, b.title,
+           g.original_title, g.bgg_type, g.base_source, g.base_conflict,
            (select json_agg(json_build_object('s', s.name, 'p', l.price_brl, 'u', l.url, 'used', l.used))
             from listings l join stores s on s.id = l.store_id
             where case when pl.key like 'ean:%' then l.ean = substr(pl.key, 5)
                   else s.base_url = 'https://' || split_part(pl.key, ':', 2)
                        and l.store_product_id = split_part(pl.key, ':', 3) end)
     from product_lookups pl left join games g on g.ludopedia_id = pl.game_id
+    left join games b on b.ludopedia_id = g.base_game_id
     order by pl.attempted_at desc
 """)
 
@@ -44,17 +47,36 @@ PIPELINE = [
     "cache por título (veredito de outro produto com mesmo título)",
     "título normalizado idêntico a um jogo",
     "Haiku: extrai (jogo? acessório? expansão? termos) → busca Ludopedia → escolhe candidato",
-    "acessório liga no jogo base",
+    "acessório: liga no jogo base (se a Ludopedia lista como expansão, sobe para o base)",
+    "enrich_games (depois): nome original, BGG estrito (nome exato + ano), jogo base: BGG > página Ludopedia > nome",
     "EAN destoante (nome diferente dos outros do mesmo EAN) → usa chave por loja, não ensina EAN",
 ]
+
+
+ACC_WORDS = re.compile(r"\b(kit|moedas?|coins?|sleeves?|shields?|insert|organizador|3ds?|tokens?|"
+                       r"playmat|tapete|dashboard|upgrade|brinde|dados|dice)\b", re.I)
+
+
+def warnings(st, t, g, bgg_type, conflict) -> list[str]:
+    """Review signals (not stored): BGG type vs Haiku, accessory-looking title on a game."""
+    w = []
+    if bgg_type == "boardgameaccessory":  # Haiku linked to an accessory entry, not the game
+        w.append("BGG discorda")
+    if conflict:
+        w.append("fontes discordam")
+    m = ACC_WORDS.search(t or "")
+    if st == "matched" and m and not re.search(rf"\b{re.escape(m.group(0))}\b", g or "", re.I):
+        w.append("título parece acessório")
+    return w
 
 
 async def rows() -> list[dict]:
     async with AsyncSessionLocal() as s:
         res = (await s.execute(SQL)).all()
     return [{"k": k, "t": t, "st": st, "gid": gid, "g": g, "gl": gl, "d": d, "n": n,
-             "at": at.strftime("%Y-%m-%d %H:%M") if at else "", "x": x, "b": b, "o": o or []}
-            for k, t, st, gid, g, gl, d, n, at, x, b, o in res]
+             "at": at.strftime("%Y-%m-%d %H:%M") if at else "", "x": x, "b": b, "go": go,
+             "bt": bt, "bs": bs, "w": warnings(st, t, g, bt, bc), "o": o or []}
+            for k, t, st, gid, g, gl, d, n, at, x, b, go, bt, bs, bc, o in res]
 
 
 def setup_html() -> str:
@@ -118,7 +140,7 @@ td,th{border-bottom:1px solid #eee;padding:4px 6px;text-align:left;vertical-alig
 th{background:#f3f3f3;position:sticky;top:46px}
 .st{font-size:12px;padding:1px 6px;border-radius:8px;color:#fff}
 .matched{background:#2a7}.no_match{background:#c80}.not_game{background:#888}.accessory{background:#57c}.conflict,.error{background:#c33}
-tr.ok{opacity:.45}tr.fix{background:#fff4d6}.k{color:#999;font-size:11px}.small{font-size:12px;color:#666}
+tr.ok{opacity:.45}tr.fix{background:#fff4d6}.k{color:#999;font-size:11px}.warn{color:#c33;font-size:12px;font-weight:600}.small{font-size:12px;color:#666}
 #bar{position:fixed;bottom:0;left:0;right:0;background:#222;color:#fff;padding:8px 16px}
 </style></head><body>
 <header><b>Revisão Haiku</b> <span class="small">gerado __GEN__</span> &nbsp;
@@ -127,6 +149,7 @@ tr.ok{opacity:.45}tr.fix{background:#fff4d6}.k{color:#999;font-size:11px}.small{
 <select id="src"><option value="">todas origens</option></select>
 <label><input type="checkbox" id="hideok" checked> ocultar revisados</label>
 <label><input type="checkbox" id="manual"> incluir manuais</label>
+<label><input type="checkbox" id="warn"> só alertas</label>
 <span id="count" class="small"></span></header>
 <main><details><summary><b>Setup do Haiku</b></summary>__SETUP__</details>
 <table><thead><tr><th></th><th>status</th><th>produto</th><th>→ jogo</th><th>motivo Haiku</th><th>ofertas</th><th>quando</th><th>corrigir</th></tr></thead>
@@ -145,14 +168,16 @@ document.getElementById('chips').innerHTML=sts.map(s=>`<label class="chip"><inpu
 let LIMIT=300;
 function render(){
   const q=document.getElementById('q').value.toLowerCase(), sv=document.getElementById('src').value,
-    hide=document.getElementById('hideok').checked, man=document.getElementById('manual').checked;
-  const rs=D.filter(r=>on.has(r.st)&&(!sv||src(r)===sv)&&(man||r.d!=='manual')&&!(hide&&S.ok[r.k])
+    hide=document.getElementById('hideok').checked, wo=document.getElementById('warn').checked, man=document.getElementById('manual').checked;
+  const rs=D.filter(r=>on.has(r.st)&&(!sv||src(r)===sv)&&(man||r.d!=='manual')&&(!wo||r.w.length)&&!(hide&&S.ok[r.k])
     &&(!q||[r.t,r.g,r.d,r.k].join(' ').toLowerCase().includes(q)));
   document.getElementById('count').textContent=rs.length+' linhas';
   document.getElementById('tb').innerHTML=rs.slice(0,LIMIT).map(r=>{
     const f=S.fix[r.k], o=r.o.map(x=>`<a href="${esc(x.u)}" target="_blank">${esc(x.s)}</a> R$${x.p}${x.used?' (usado)':''}`).join('<br>');
     const g=(r.g?(r.gl?`<a href="${esc(r.gl)}" target="_blank">${esc(r.g)}</a>`:esc(r.g)):'')
-      +(r.st==='accessory'&&r.g?'<div class="small">acessório para este jogo</div>':r.x?`<div class="small">expansão de ${esc(r.b||'?')}</div>`:'');
+      +(r.go&&r.go!==r.g?`<div class="small">${esc(r.go)}</div>`:'')
+      +(r.st==='accessory'&&r.g?'<div class="small">acessório para este jogo</div>':r.x||r.b?`<div class="small">${r.bt==='boardgameaccessory'?'acessório':'expansão'} de ${esc(r.b||'?')}${r.bs?' ('+r.bs+')':''}</div>`:'')
+      +r.w.map(w=>`<div class="warn">⚠ ${w}</div>`).join('');
     return `<tr data-k="${esc(r.k)}" class="${S.ok[r.k]?'ok':''} ${f?'fix':''}">
 <td><input type="checkbox" class="okc" title="revisado/ok" ${S.ok[r.k]?'checked':''}></td>
 <td><span class="st ${r.st}">${r.st}</span></td>
@@ -169,7 +194,7 @@ function render(){
 document.addEventListener('change',e=>{
   if(e.target.dataset.s){e.target.checked?on.add(e.target.dataset.s):on.delete(e.target.dataset.s);render()}
   else if(e.target.classList.contains('okc')){const k=e.target.closest('tr').dataset.k;e.target.checked?S.ok[k]=1:delete S.ok[k];save();render()}
-  else if(['src','hideok','manual'].includes(e.target.id))render();
+  else if(['src','hideok','manual','warn'].includes(e.target.id))render();
 });
 document.getElementById('q').addEventListener('input',render);
 document.addEventListener('click',e=>{

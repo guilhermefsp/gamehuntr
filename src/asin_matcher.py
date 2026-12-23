@@ -9,7 +9,9 @@ Flow, once per ASIN (result cached in asin_lookups; Game.asin used afterwards):
 The pick is constrained to real candidate ids, so a hallucinated id is discarded.
 """
 import asyncio
+import html
 import logging
+import re
 from typing import Literal
 
 import anthropic
@@ -17,7 +19,8 @@ import httpx
 from pydantic import BaseModel, Field
 
 from src.config import settings
-from src.scrapers import ludopedia
+from src.names import norm as _norm
+from src.scrapers import fetch, ludopedia
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +128,55 @@ async def _parse(system: str, user: str, schema: type[BaseModel]) -> BaseModel |
     return resp.parsed_output
 
 
+_SEP_RE = re.compile(r":|\s[-–—]\s")
+# Game page header: <p class="ludo-fh-expande">Expansão de <a href=".../jogo/wroth">Wroth</a></p>
+_BASE_LINK_RE = re.compile(r'ludo-fh-expande">[^<]*<a href="https://ludopedia\.com\.br/jogo/([\w-]+)"[^>]*>([^<]+)</a>')
+
+
+async def base_from_page(link: str | None) -> dict | None:
+    """Base game named on the expansion's Ludopedia page (the API lacks it)."""
+    res = await fetch.fetch(link) if link else None
+    if not res:
+        return None
+    body = res.page.body if isinstance(res.page.body, str) else res.page.body.decode("utf-8", "replace")
+    m = _BASE_LINK_RE.search(body)
+    if not m:
+        return None
+    slug, name = m.group(1).lower(), html.unescape(m.group(2))
+    for term in (name, slug.replace("-", " ")):
+        for tp in ("b", "e"):  # a base can itself be an expansion
+            for r in await _search(term, tp):
+                if (r.get("link") or "").rstrip("/").lower().split("/")[-1] == slug:
+                    return {**r, "_type": "base game" if tp == "b" else "expansion"}
+    return None
+
+
+async def base_from_name(exp: dict, candidates: dict[int, dict] | None = None) -> dict | None:
+    """Base by name ("Base: Expansion"): a prefix before ':' or ' – ' (longest first) equal
+    to a base game's nm_jogo/nm_original, among candidates, then via Ludopedia search."""
+    for name in (exp.get("nm_jogo"), exp.get("nm_original")):
+        for m in reversed(list(_SEP_RE.finditer(name or ""))):
+            prefix = name[:m.start()].strip()
+            want = _norm(prefix)
+            hit = lambda pool: next((c for c in pool if want in (_norm(c["nm_jogo"]), _norm(c.get("nm_original")))), None)
+            base = hit(c for c in (candidates or {}).values() if c["_type"] == "base game")
+            if base is None:
+                base = hit({**r, "_type": "base game"} for r in await _search(prefix, "b"))
+            if base:
+                return base
+    return None
+
+
+async def find_base(exp: dict, candidates: dict[int, dict] | None = None) -> dict | None:
+    """Base game of a Ludopedia expansion: its page's "Expansão de" link, else by name."""
+    try:
+        if base := await base_from_page(exp.get("link")):
+            return base
+    except Exception as e:
+        logger.warning("Base page lookup failed for %s: %s", exp.get("link"), e)
+    return await base_from_name(exp, candidates)
+
+
 async def match(title: str, source: str = "Amazon") -> dict:
     """-> {"status": "matched"|"accessory"|"no_match"|"not_game", "candidate": dict|None,
            "detail": str}. accessory: candidate = the game it is for (may be None).
@@ -167,4 +219,7 @@ async def match(title: str, source: str = "Amazon") -> dict:
     chosen = candidates.get(pick.ludopedia_id)
     if chosen is None:  # id not among candidates -> discard
         return {"status": miss, "candidate": None, "detail": f"invalid id {pick.ludopedia_id}"}
-    return {"status": miss if accessory else "matched", "candidate": chosen, "detail": pick.reason}
+    if accessory:  # belongs to the base game, even if Ludopedia lists the accessory as expansion
+        base = await find_base(chosen, candidates) if chosen["_type"] == "expansion" else None
+        return {"status": "accessory", "candidate": base or chosen, "detail": pick.reason}
+    return {"status": "matched", "candidate": chosen, "detail": pick.reason}
