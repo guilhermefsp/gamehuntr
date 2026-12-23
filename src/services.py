@@ -280,7 +280,8 @@ async def link_asin_manually(asin: str, ludopedia_url: str, title: str | None = 
 
 async def match_new_wishlist_asins(items: list[dict]) -> dict:
     """Link wishlist ASINs with no game yet to Ludopedia games via the Haiku matcher.
-    Each ASIN is tried once (asin_lookups), except errors, which retry next run."""
+    Each ASIN is tried once (asin_lookups), except errors, which retry next run.
+    Accessories: asin_lookups.game_id = the game it is for; the ASIN is not linked."""
     async with AsyncSessionLocal() as session:
         known = set((await session.execute(select(GameAsin.asin))).scalars())
         known |= set((await session.execute(select(Game.asin).where(Game.asin.isnot(None)))).scalars())
@@ -305,6 +306,9 @@ async def match_new_wishlist_asins(items: list[dict]) -> dict:
                     game_id = game.ludopedia_id
                 else:
                     status, detail = "error", "ASIN already linked to another game"
+            elif status == "accessory" and r["candidate"]:  # base game kept, ASIN never linked
+                game = await catalog.get_or_create_game_from_search(r["candidate"], count_search=False)
+                game_id = game.ludopedia_id
         except Exception as e:
             logger.warning("ASIN match failed for %s: %s", item["asin"], e)
             status, detail = "error", repr(e)[:250]

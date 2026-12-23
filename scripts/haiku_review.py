@@ -12,11 +12,13 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from src import asin_matcher as am
 from src.database import AsyncSessionLocal
 from src.jobs import store_review, store_sync
+from src.models import StoreOffer
+from src.scrapers import stores as registry
 
 KEY_MATCH = """case when :k like 'ean:%' then l.ean = substr(:k, 5)
     else l.store_id = (select id from stores where base_url = 'https://' || split_part(:k, ':', 2))
@@ -70,12 +72,29 @@ def warnings(st, t, g, bgg_type, conflict) -> list[str]:
     return w
 
 
+async def product_links(s) -> dict[str, list[dict]]:
+    """lookup key -> the product's pages in the last store_offers snapshot (any age)."""
+    by_store: dict[str, list[dict]] = {}
+    for o in (await s.execute(select(StoreOffer))).scalars():
+        by_store.setdefault(o.store, []).append(o.to_offer())
+    cats = [store_sync.StoreCatalog(st, by_store[st["name"]]) for st in registry.STORES if st["name"] in by_store]
+    outliers = store_sync.ean_outliers(cats)
+    links: dict[str, list[dict]] = {}
+    for c in cats:
+        for o in c.offers:
+            key = store_sync.lookup_key(o, c.store["host"], c.store["platform"], outliers)
+            links.setdefault(key, []).append({"s": c.store["name"], "u": o["url"], "p": o["price_brl"]})
+    return links
+
+
 async def rows() -> list[dict]:
     async with AsyncSessionLocal() as s:
         res = (await s.execute(SQL)).all()
+        links = await product_links(s)
     return [{"k": k, "t": t, "st": st, "gid": gid, "g": g, "gl": gl, "d": d, "n": n,
              "at": at.strftime("%Y-%m-%d %H:%M") if at else "", "x": x, "b": b, "go": go,
-             "bt": bt, "bs": bs, "w": warnings(st, t, g, bt, bc), "o": o or []}
+             "bt": bt, "bs": bs, "w": warnings(st, t, g, bt, bc), "o": o or [],
+             "pl": links.get(k, [])}
             for k, t, st, gid, g, gl, d, n, at, x, b, go, bt, bs, bc, o in res]
 
 
@@ -152,7 +171,7 @@ tr.ok{opacity:.45}tr.fix{background:#fff4d6}.k{color:#999;font-size:11px}.warn{c
 <label><input type="checkbox" id="warn"> só alertas</label>
 <span id="count" class="small"></span></header>
 <main><details><summary><b>Setup do Haiku</b></summary>__SETUP__</details>
-<table><thead><tr><th></th><th>status</th><th>produto</th><th>→ jogo</th><th>motivo Haiku</th><th>ofertas</th><th>quando</th><th>corrigir</th></tr></thead>
+<table><thead><tr><th></th><th>status</th><th>produto</th><th>→ jogo</th><th>motivo Haiku</th><th>anúncios publicados</th><th>quando</th><th>corrigir</th></tr></thead>
 <tbody id="tb"></tbody></table><p id="more"></p></main>
 <div id="bar"><span id="nfix">0 correções</span> &nbsp;
 <button id="dl">Baixar correções.json</button> <button id="clr">Limpar correções</button>
@@ -181,7 +200,7 @@ function render(){
     return `<tr data-k="${esc(r.k)}" class="${S.ok[r.k]?'ok':''} ${f?'fix':''}">
 <td><input type="checkbox" class="okc" title="revisado/ok" ${S.ok[r.k]?'checked':''}></td>
 <td><span class="st ${r.st}">${r.st}</span></td>
-<td>${esc(r.t)}<div class="k">${esc(r.k)}</div></td><td>${g}</td>
+<td>${esc(r.t)}${r.pl.length?`<div class="small">🔗 ${r.pl.map(x=>`<a href="${esc(x.u)}" target="_blank">${esc(x.s)}</a> R$${x.p}`).join(' · ')}</div>`:'<div class="small">sem página no último catálogo</div>'}<div class="k">${esc(r.k)}</div></td><td>${g}</td>
 <td class="small">${esc(r.d)}${r.n>1?` <i>(${r.n} tentativas)</i>`:''}</td>
 <td class="small">${o}</td><td class="small">${r.at}</td>
 <td>${f?`<b>${f.action}</b> ${esc(f.url||'')} <button class="undo">desfazer</button>`:
