@@ -5,7 +5,7 @@ Fontes: [Meeplog](https://meeplog.com.br/lojas) (dez/2026), `src/scrapers/` e bu
 Plataformas verificadas nos sites em 24/12/2026. Nas não adicionadas:
 - Tray: `/web_api/products` respondeu em todas. Nuvemshop: `/produtos/?results_only=true` respondeu em todas. Servem nos adaptadores atuais.
 - Loja Integrada: bloqueou o acesso automático (403); plataforma identificada pela página de bloqueio.
-- Meepz: site não respondeu (erro de TLS).
+- Meepz: site fora do ar (erro de TLS; também não abre no celular). Descartada por enquanto.
 
 | Site | Já adicionada? (plataforma) |
 |---|---|
@@ -64,3 +64,42 @@ Plataformas verificadas nos sites em 24/12/2026. Nas não adicionadas:
 | [Toys For Fans](https://www.toysforfans.com.br) | Não: removida, quase só RPG e miniaturas (Nuvemshop) |
 | [Tschüss Board Games](https://www.tschuss.com.br) | Não (Tray) |
 | [York Jogos](https://www.yorkjogos.com.br) | Não (Loja Integrada) |
+
+## Loja Integrada: formas de acesso
+
+São 10 lojas boas, mas todas bloqueiam acesso automático. Cada loja precisa autorizar. Fonte: resultados de busca, documentação não lida diretamente.
+
+| Caminho | O que a loja faz | Limitação |
+|---|---|---|
+| **Feed XML** (app Google Merchant), recomendado | Copia a URL e envia | Confirmar se traz preço, estoque e EAN |
+| Chave da API + chave de aplicação | Passa a chave dela; nós pedimos a de aplicação (grátis, 5 a 10 dias úteis) | Chave de aplicação presa a IPs informados; GitHub Actions muda de IP |
+| Personal token | O dono gera no painel | Expira a cada 3 meses |
+
+- API: `https://api.awsli.com.br/v1`, produtos em `GET /v1/produto`; estoque e preço têm seções próprias.
+- Links: [API](https://api-docs.lojaintegrada.com.br/), [chave de API e personal token](https://ajuda.lojaintegrada.com.br/pt-BR/articles/931152-como-gerar-a-chave-api-da-minha-loja), [chave de aplicação](https://ajuda.lojaintegrada.com.br/pt-BR/articles/5360466-como-obter-a-chave-de-aplicacao-para-integrar-com-a-loja-integrada), [feed XML](https://help.performa.ai/hc/pt-br/articles/4415998451227-Loja-Integrada)
+
+## Lojas Tray com catálogo misturado
+
+Filtrar por `category_id` antes do Haiku. Contagem de produtos ativos (`available=1`) em 24/12/2026. As categorias foram deduzidas pelos produtos e URLs (`/web_api/categories` exige token).
+
+| Loja | Ativos | Só jogos | Cortados | Jogos com EAN | `category_id` de jogos |
+|---|---|---|---|---|---|
+| LIVTOYS | 1.071 | 803 | 268 | 100 | 13, 8, 93, 157, 161, 77, 159 |
+| Happy Nerd | 403 | 133 | 270 | 133 | 9, 5, 7 |
+| BRINKA | 2.104 | 328 | 1.776 | 320 | 17, 255 |
+| Brechó Lúdico | 3.018 | 2.593 (1.694 em estoque) | 425 | 61 | 3, 35, 29, 21 |
+
+- **LIVTOYS**: o resto é sobretudo livros, mangás e figurinhas. As categorias 157 (promoção) e 161 (infantis) ainda trazem alguns itens que não são jogos.
+- **Happy Nerd**: o resto é caneca, Funko, almofada e caderno.
+- **BRINKA**: mesmo em jogos há muito Grow, Toyster e Estrela; filtrar também por marca (Galápagos, Devir e PaperGames somam 129).
+- **Brechó Lúdico**: a categoria 29 (332 itens) parece ser a de usados, mas nenhum nome diz "usado", e `is_used()` só olha o nome. Marcar pela categoria antes de adicionar, senão usados entram como novos e estragam o menor preço.
+
+## Ordem sugerida
+
+1. Tray e Nuvemshop sem dúvida específica (todas parecem ativas; falta contar produtos que não são jogos):
+   - Tray: ARCS, Border Jogos, Cangaia Jogos, Game of Boards, Nerds Board, Space Board Games, TabuLoja, Tschüss
+   - Nuvemshop: Alpha Jogos, CaldeirãoJogos, First Turn Games, Loja Nerdz, Nerdev, Pittas, Rio de Meepeiro
+2. Happy Nerd e LIVTOYS, com filtro de categoria.
+3. BRINKA, com filtro de categoria e marca.
+4. Brechó Lúdico, depois de tratar os usados.
+5. Loja Integrada, conforme as lojas enviarem o feed.
