@@ -4,7 +4,7 @@ Fontes: [Meeplog](https://meeplog.com.br/lojas) (dez/2026), `src/scrapers/` e bu
 
 Plataformas verificadas nos sites em 24/12/2026. Nas não adicionadas:
 - Tray: `/web_api/products` respondeu em todas. Nuvemshop: `/produtos/?results_only=true` respondeu em todas. Servem nos adaptadores atuais.
-- Loja Integrada: bloqueou o acesso automático (403); plataforma identificada pela página de bloqueio.
+- Loja Integrada: responde 403 a cliente que se passa por navegador, mas abre com identificação simples (ver seção abaixo).
 - Meepz: site fora do ar (erro de TLS; também não abre no celular). Descartada por enquanto.
 
 | Site | Já adicionada? (plataforma) |
@@ -65,18 +65,32 @@ Plataformas verificadas nos sites em 24/12/2026. Nas não adicionadas:
 | [Tschüss Board Games](https://www.tschuss.com.br) | Não (Tray) |
 | [York Jogos](https://www.yorkjogos.com.br) | Não (Loja Integrada) |
 
-## Loja Integrada: formas de acesso
+## Loja Integrada: como ler o catálogo
 
-São 10 lojas boas, mas todas bloqueiam acesso automático. Cada loja precisa autorizar. Fonte: resultados de busca, documentação não lida diretamente.
+Testado em 24/12/2026 nas 10 lojas: `robots.txt`, sitemap e uma página de produto abriram em todas. Exige um adaptador novo.
 
-| Caminho | O que a loja faz | Limitação |
-|---|---|---|
-| **Feed XML** (app Google Merchant), recomendado | Copia a URL e envia | Confirmar se traz preço, estoque e EAN |
-| Chave da API + chave de aplicação | Passa a chave dela; nós pedimos a de aplicação (grátis, 5 a 10 dias úteis) | Chave de aplicação presa a IPs informados; GitHub Actions muda de IP |
-| Personal token | O dono gera no painel | Expira a cada 3 meses |
+- **Regras do robots.txt**: páginas de produto e categoria permitidas; `Crawl-delay: 10` (10 s entre requisições). Proibido: `/buscar`, `/api/*`, `/carrinho/*`, `/conta/*`, `*fq=*`.
+- **Identificação**: o User-Agent de navegador recebeu 403; o padrão do curl passou. `fetch.py` imita navegador, então deve ser bloqueado: usar um cliente simples. Não testado a partir do GitHub Actions.
+- **Listagem (melhor caminho)**: página de categoria com `?pagina=N` traz 40 produtos com nome, link e preço. Testado só em Dalaran (`/board-games`, 35 páginas) e Omniverse (`/jogos-de-tabuleiro`, 37 páginas): cerca de 6 min cada, contra 8 a 10 h página a página.
+- **Estoque e categoria**: esgotado tem a classe `indisponivel` e aparece sem preço, no fim da listagem (dá para parar ao encontrar só esgotados). Cada item traz os IDs em classes `prod-id-N` e `prod-cat-N`, úteis para filtrar antes do Haiku.
+- **Preço**: usar o do cartão (`data-sell-price` na listagem, `produto_preco` na página do produto). O microdata `itemprop="price"` traz o do Pix em algumas lojas (Dalaran: 66,40 contra 69,90) e outro valor em outras.
+- **JSON-LD de produto**: só na Borba Games (1 de 10), com EAN. Nas outras não achei EAN, então o casamento depende do título e gasta mais Haiku.
+- **Sitemap**: `/sitemap.xml` aponta para `/sitemap/product-N.xml`, com todas as URLs, inclusive as que não são jogos.
 
-- API: `https://api.awsli.com.br/v1`, produtos em `GET /v1/produto`; estoque e preço têm seções próprias.
-- Links: [API](https://api-docs.lojaintegrada.com.br/), [chave de API e personal token](https://ajuda.lojaintegrada.com.br/pt-BR/articles/931152-como-gerar-a-chave-api-da-minha-loja), [chave de aplicação](https://ajuda.lojaintegrada.com.br/pt-BR/articles/5360466-como-obter-a-chave-de-aplicacao-para-integrar-com-a-loja-integrada), [feed XML](https://help.performa.ai/hc/pt-br/articles/4415998451227-Loja-Integrada)
+| Loja | URLs de produto no sitemap |
+|---|---|
+| Dalaran Games | 3.425 |
+| Omniverse | 2.888 |
+| Leão Jogos | 445 |
+| JOGASAMPA | 438 |
+| Loja MeepleBR | 341 |
+| York Jogos | 215 |
+| Mais 1 Game | 213 |
+| Grok Games | 202 |
+| Borba Games | 178 |
+| Expresso Board Games | 103 |
+
+Alternativas com autorização da loja: feed XML (app Google Merchant), chave da API + chave de aplicação (presa a IPs informados) ou personal token (expira em 3 meses). Links: [API](https://api-docs.lojaintegrada.com.br/), [chaves](https://ajuda.lojaintegrada.com.br/pt-BR/articles/931152-como-gerar-a-chave-api-da-minha-loja), [feed XML](https://help.performa.ai/hc/pt-br/articles/4415998451227-Loja-Integrada).
 
 ## Lojas Tray com catálogo misturado
 
@@ -102,4 +116,4 @@ Filtrar por `category_id` antes do Haiku. Contagem de produtos ativos (`availabl
 2. Happy Nerd e LIVTOYS, com filtro de categoria.
 3. BRINKA, com filtro de categoria e marca.
 4. Brechó Lúdico, depois de tratar os usados.
-5. Loja Integrada, conforme as lojas enviarem o feed.
+5. Loja Integrada, com adaptador novo lendo as páginas de categoria.
